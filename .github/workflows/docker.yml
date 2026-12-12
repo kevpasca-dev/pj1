@@ -121,7 +121,7 @@ jobs:
           DATABASE_URL: postgresql://hris:hris_dev_password@localhost:5432/hris?schema=public
         run: |
           export SEED_DEFAULT_PASSWORD="Dev$(openssl rand -hex 8)A1"
-          pnpm --filter @hris/database build
+          pnpm turbo run build --filter=@hris/database...
           pnpm db:deploy
           pnpm db:seed
 

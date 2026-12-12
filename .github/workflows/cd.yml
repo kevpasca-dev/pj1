@@ -94,7 +94,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
       - name: Atestasi asal-usul build
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-name: ${{ steps.img.outputs.ref }}
           subject-digest: ${{ steps.push.outputs.digest }}

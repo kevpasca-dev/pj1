@@ -1,0 +1,1039 @@
+// =====================================================================
+//  HRIS Absensi Wajah — skema database (PostgreSQL 16 + pgvector)
+//  Lihat PRD.md §9 (Model Data).
+//
+//  Konvensi:
+//  - Nama tabel & kolom di database: snake_case (via @@map / @map).
+//  - Primary key: UUID v7 (berurutan waktu → ramah indeks B-tree).
+//  - Semua timestamp: timestamptz (disimpan UTC).
+//  - Tabel dengan kolom deleted_at memakai soft delete (lihat src/soft-delete.ts).
+//  - Enum harus sama dengan @hris/shared (diuji di src/enums.test.ts).
+// =====================================================================
+
+generator client {
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  moduleFormat           = "esm"
+  importFileExtension    = "js"
+  generatedFileExtension = "ts"
+  runtime                = "nodejs"
+  previewFeatures        = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  extensions = [vector, pgcrypto, citext]
+}
+
+// ---------------------------------------------------------------------
+//  Enum
+// ---------------------------------------------------------------------
+
+enum EmploymentStatus {
+  PERMANENT
+  CONTRACT
+  PROBATION
+  INTERN
+}
+
+enum Gender {
+  MALE
+  FEMALE
+}
+
+enum FaceStatus {
+  NOT_ENROLLED
+  PENDING
+  ACTIVE
+  REJECTED
+}
+
+enum FaceTemplateSource {
+  SELF
+  HR
+}
+
+enum FacePose {
+  FRONT
+  LEFT
+  RIGHT
+}
+
+enum AttendanceStatus {
+  PRESENT
+  LATE
+  EARLY_LEAVE
+  ABSENT
+  LEAVE
+  PERMIT
+  SICK
+  HOLIDAY
+  BUSINESS_TRIP
+  FORGOT_CHECKOUT
+}
+
+enum AttendanceMethod {
+  FACE
+  KIOSK
+  PIN_PHOTO
+  QR_PHOTO
+  MANUAL
+}
+
+enum AttendanceLogType {
+  IN
+  OUT
+}
+
+enum AttendanceLogResult {
+  ACCEPTED
+  REJECTED
+  PENDING_REVIEW
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum HolidayType {
+  NATIONAL
+  COLLECTIVE_LEAVE
+  COMPANY
+}
+
+enum DeviceType {
+  EMPLOYEE
+  KIOSK
+}
+
+enum ApprovalRequestType {
+  LEAVE
+  OVERTIME
+  ATTENDANCE_CORRECTION
+  ATTENDANCE_FALLBACK
+  FACE_ENROLLMENT
+}
+
+enum ApproverType {
+  DIRECT_MANAGER
+  DEPARTMENT_HEAD
+  ROLE
+}
+
+// ---------------------------------------------------------------------
+//  Organisasi
+// ---------------------------------------------------------------------
+
+model Company {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  name      String   @db.VarChar(150)
+  code      String   @unique @db.VarChar(30)
+  /// Zona waktu IANA default, mis. "Asia/Jakarta".
+  timezone  String   @default("Asia/Jakarta") @db.VarChar(64)
+  /// Pengaturan perusahaan (metode absen aktif, ambang wajah, dst.) — lihat DEFAULT_SETTINGS.
+  settings  Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  workLocations WorkLocation[]
+  departments   Department[]
+  positions     Position[]
+  roles         Role[]
+  employees     Employee[]
+  shifts        Shift[]
+  workSchedules WorkSchedule[]
+  holidays      Holiday[]
+  leaveTypes    LeaveType[]
+  approvalFlows ApprovalFlow[]
+  approvals     Approval[]
+  delegations   ApprovalDelegation[]
+  auditLogs     AuditLog[]
+
+  @@map("companies")
+}
+
+model WorkLocation {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  companyId String    @map("company_id") @db.Uuid
+  name      String    @db.VarChar(150)
+  address   String?
+  latitude  Decimal   @db.Decimal(9, 6)
+  longitude Decimal   @db.Decimal(9, 6)
+  radiusM   Int       @default(150) @map("radius_m")
+  /// Opsional: poligon GeoJSON [[lng, lat], ...] untuk geofence non-lingkaran.
+  polygon   Json?
+  /// Null = memakai zona waktu perusahaan.
+  timezone  String?   @db.VarChar(64)
+  isActive  Boolean   @default(true) @map("is_active")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employees      Employee[]
+  devices        Device[]
+  kioskUsers     User[]
+  attendanceLogs AttendanceLog[]
+
+  @@index([companyId])
+  @@map("work_locations")
+}
+
+model Department {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  companyId      String    @map("company_id") @db.Uuid
+  parentId       String?   @map("parent_id") @db.Uuid
+  name           String    @db.VarChar(150)
+  code           String    @db.VarChar(30)
+  headEmployeeId String?   @unique @map("head_employee_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  parent       Department?  @relation("DepartmentTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children     Department[] @relation("DepartmentTree")
+  headEmployee Employee?    @relation("DepartmentHead", fields: [headEmployeeId], references: [id], onDelete: SetNull)
+  employees    Employee[]   @relation("EmployeeDepartment")
+
+  @@unique([companyId, code])
+  @@index([parentId])
+  @@map("departments")
+}
+
+model Position {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  companyId String    @map("company_id") @db.Uuid
+  name      String    @db.VarChar(150)
+  /// Tingkat jabatan (1 = staf, makin besar makin senior).
+  level     Int       @default(1)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employees Employee[]
+
+  @@unique([companyId, name])
+  @@map("positions")
+}
+
+// ---------------------------------------------------------------------
+//  Autentikasi & RBAC
+// ---------------------------------------------------------------------
+
+model Role {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  /// Null = peran sistem yang berlaku untuk semua perusahaan.
+  companyId   String?  @map("company_id") @db.Uuid
+  /// Kode stabil, mis. SUPER_ADMIN, HR_ADMIN, MANAGER, EMPLOYEE, KIOSK (lihat Role di @hris/shared).
+  code        String   @db.VarChar(50)
+  name        String   @db.VarChar(100)
+  description String?
+  isSystem    Boolean  @default(false) @map("is_system")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  company           Company?           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  permissions       RolePermission[]
+  users             User[]
+  approvalFlowSteps ApprovalFlowStep[]
+  approvals         Approval[]
+
+  @@unique([companyId, code])
+  @@map("roles")
+}
+
+model Permission {
+  id          String  @id @default(uuid(7)) @db.Uuid
+  /// Format "<modul>:<aksi>", mis. "employee:read", "attendance:approve".
+  key         String  @unique @db.VarChar(100)
+  module      String  @db.VarChar(50)
+  description String?
+
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String @map("role_id") @db.Uuid
+  permissionId String @map("permission_id") @db.Uuid
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model User {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  email              String    @unique @db.Citext
+  passwordHash       String    @map("password_hash")
+  roleId             String    @map("role_id") @db.Uuid
+  employeeId         String?   @unique @map("employee_id") @db.Uuid
+  /// Akun kiosk (peran KIOSK) terpasang di satu lokasi kerja; menentukan perusahaan akun tsb.
+  kioskLocationId    String?   @map("kiosk_location_id") @db.Uuid
+  isActive           Boolean   @default(true) @map("is_active")
+  /// Waktu akun dinonaktifkan; dasar retensi biometrik karyawan nonaktif (T-10.05).
+  deactivatedAt      DateTime? @map("deactivated_at") @db.Timestamptz(3)
+  lastLoginAt        DateTime? @map("last_login_at") @db.Timestamptz(3)
+  failedLoginCount   Int       @default(0) @map("failed_login_count")
+  lockedUntil        DateTime? @map("locked_until") @db.Timestamptz(3)
+  /// Kirim salinan notifikasi lewat email.
+  emailNotifications Boolean   @default(true) @map("email_notifications")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt          DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  role                    Role                     @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  employee                Employee?                @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  kioskLocation           WorkLocation?            @relation(fields: [kioskLocationId], references: [id], onDelete: SetNull)
+  attendanceLogsReviewed  AttendanceLog[]          @relation("AttendanceLogReviewedBy")
+  attendanceLogsKiosk     AttendanceLog[]          @relation("AttendanceLogKiosk")
+  refreshTokens           RefreshToken[]
+  passwordResetTokens     PasswordResetToken[]
+  notifications           Notification[]
+  pushSubscriptions       PushSubscription[]
+  delegationsGiven        ApprovalDelegation[]     @relation("DelegationDelegator")
+  delegationsReceived     ApprovalDelegation[]     @relation("DelegationDelegate")
+  delegationsCreated      ApprovalDelegation[]     @relation("DelegationCreatedBy")
+  auditLogs               AuditLog[]
+  approvalsAssigned       Approval[]               @relation("ApprovalApprover")
+  approvalsActed          Approval[]               @relation("ApprovalActedBy")
+  leaveAdjustmentsCreated LeaveBalanceAdjustment[] @relation("LeaveAdjustmentCreatedBy")
+  uploadedDocuments       EmployeeDocument[]
+  remoteDaysCreated       RemoteWorkDay[]
+  faceEnrollmentsCreated  FaceEnrollment[]         @relation("FaceEnrollmentCreatedBy")
+  faceEnrollmentsReviewed FaceEnrollment[]         @relation("FaceEnrollmentReviewedBy")
+
+  @@index([roleId])
+  @@index([kioskLocationId])
+  @@map("users")
+}
+
+model RefreshToken {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  /// HMAC-SHA256 dari token (kunci TOKEN_HASH_SECRET); token mentah tidak pernah disimpan.
+  tokenHash  String    @unique @map("token_hash") @db.VarChar(128)
+  /// Token lama dan barunya berbagi family; pemakaian ulang token lama mencabut seluruh family.
+  familyId   String    @map("family_id") @db.Uuid
+  /// Perangkat yang dipakai saat login (device binding); diwariskan ke token hasil rotasi.
+  deviceId   String?   @map("device_id") @db.Uuid
+  deviceInfo String?   @map("device_info") @db.VarChar(255)
+  ip         String?   @db.VarChar(45)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device Device? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash") @db.VarChar(128)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+// ---------------------------------------------------------------------
+//  Karyawan
+// ---------------------------------------------------------------------
+
+model Employee {
+  id                String           @id @default(uuid(7)) @db.Uuid
+  companyId         String           @map("company_id") @db.Uuid
+  /// Nomor induk karyawan (NIK), unik per perusahaan.
+  employeeNo        String           @map("employee_no") @db.VarChar(30)
+  fullName          String           @map("full_name") @db.VarChar(150)
+  email             String?          @db.Citext
+  phone             String?          @db.VarChar(20)
+  birthDate         DateTime?        @map("birth_date") @db.Date
+  gender            Gender?
+  address           String?
+  joinDate          DateTime         @map("join_date") @db.Date
+  employmentStatus  EmploymentStatus @default(PERMANENT) @map("employment_status")
+  departmentId      String?          @map("department_id") @db.Uuid
+  positionId        String?          @map("position_id") @db.Uuid
+  managerId         String?          @map("manager_id") @db.Uuid
+  workLocationId    String?          @map("work_location_id") @db.Uuid
+  /// Boleh absen di luar geofence (WFH/remote).
+  allowRemote       Boolean          @default(false) @map("allow_remote")
+  faceStatus        FaceStatus       @default(NOT_ENROLLED) @map("face_status")
+  /// Hash PIN untuk metode absen cadangan (PIN + foto).
+  attendancePinHash String?          @map("attendance_pin_hash")
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt         DateTime?        @map("deleted_at") @db.Timestamptz(3)
+
+  company      Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  department   Department?   @relation("EmployeeDepartment", fields: [departmentId], references: [id], onDelete: SetNull)
+  position     Position?     @relation(fields: [positionId], references: [id], onDelete: SetNull)
+  manager      Employee?     @relation("EmployeeManager", fields: [managerId], references: [id], onDelete: SetNull)
+  subordinates Employee[]    @relation("EmployeeManager")
+  workLocation WorkLocation? @relation(fields: [workLocationId], references: [id], onDelete: SetNull)
+  headOf       Department?   @relation("DepartmentHead")
+  user         User?
+
+  documents             EmployeeDocument[]
+  devices               Device[]
+  faceConsents          FaceConsent[]
+  faceTemplates         FaceTemplate[]
+  faceEnrollments       FaceEnrollment[]
+  faceDuplicateOf       FaceEnrollment[]       @relation("FaceDuplicate")
+  scheduleAssignments   ScheduleAssignment[]
+  remoteWorkDays        RemoteWorkDay[]
+  attendances           Attendance[]
+  attendanceLogs        AttendanceLog[]
+  attendanceCorrections AttendanceCorrection[]
+  leaveBalances         LeaveBalance[]
+  leaveRequests         LeaveRequest[]
+  overtimeRequests      OvertimeRequest[]
+  approvals             Approval[]
+
+  @@unique([companyId, employeeNo])
+  @@unique([companyId, email])
+  @@index([departmentId])
+  @@index([managerId])
+  @@index([workLocationId])
+  @@map("employees")
+}
+
+model EmployeeDocument {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  employeeId   String   @map("employee_id") @db.Uuid
+  /// Mis. KTP, NPWP, CONTRACT, CERTIFICATE, OTHER.
+  type         String   @db.VarChar(30)
+  fileName     String   @map("file_name") @db.VarChar(255)
+  /// Kunci objek di bucket S3/MinIO.
+  fileKey      String   @unique @map("file_key")
+  mimeType     String   @map("mime_type") @db.VarChar(100)
+  sizeBytes    Int      @map("size_bytes")
+  uploadedById String?  @map("uploaded_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  uploadedBy User?    @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([employeeId])
+  @@map("employee_documents")
+}
+
+model Device {
+  id              String     @id @default(uuid(7)) @db.Uuid
+  type            DeviceType @default(EMPLOYEE)
+  /// Untuk perangkat karyawan (device binding).
+  employeeId      String?    @map("employee_id") @db.Uuid
+  /// Untuk tablet kiosk yang terpasang di lokasi kerja.
+  kioskLocationId String?    @map("kiosk_location_id") @db.Uuid
+  /// Hash sidik jari perangkat dari klien.
+  fingerprint     String     @db.VarChar(128)
+  name            String     @db.VarChar(100)
+  isTrusted       Boolean    @default(false) @map("is_trusted")
+  lastSeenAt      DateTime?  @map("last_seen_at") @db.Timestamptz(3)
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  employee       Employee?       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  kioskLocation  WorkLocation?   @relation(fields: [kioskLocationId], references: [id], onDelete: Cascade)
+  attendanceLogs AttendanceLog[]
+  refreshTokens  RefreshToken[]
+
+  @@unique([employeeId, fingerprint])
+  @@index([kioskLocationId])
+  @@map("devices")
+}
+
+// ---------------------------------------------------------------------
+//  Biometrik wajah (data pribadi spesifik — UU PDP)
+// ---------------------------------------------------------------------
+
+model FaceConsent {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  employeeId      String    @map("employee_id") @db.Uuid
+  consentVersion  String    @map("consent_version") @db.VarChar(20)
+  /// SHA-256 teks persetujuan yang ditampilkan, sebagai bukti isi yang disetujui.
+  consentTextHash String    @map("consent_text_hash") @db.VarChar(64)
+  agreedAt        DateTime  @default(now()) @map("agreed_at") @db.Timestamptz(3)
+  ip              String?   @db.VarChar(45)
+  userAgent       String?   @map("user_agent") @db.VarChar(255)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId])
+  @@map("face_consents")
+}
+
+/// Satu sesi pendaftaran wajah (3–5 foto). Ditinjau HR bila mandiri atau terindikasi duplikat.
+model FaceEnrollment {
+  id                  String             @id @default(uuid(7)) @db.Uuid
+  employeeId          String             @map("employee_id") @db.Uuid
+  status              FaceStatus         @default(PENDING)
+  source              FaceTemplateSource @default(SELF)
+  modelVersion        String             @map("model_version") @db.VarChar(80)
+  /// Rata-rata skor kualitas foto (0–1).
+  qualityScore        Float              @map("quality_score") @db.Real
+  photoCount          Int                @map("photo_count") @db.SmallInt
+  /// Karyawan lain yang wajahnya sangat mirip (cek duplikasi T-05.07).
+  duplicateEmployeeId String?            @map("duplicate_employee_id") @db.Uuid
+  duplicateScore      Float?             @map("duplicate_score") @db.Real
+  /// Foto wajah (crop) sementara untuk ditinjau HR; dihapus setelah keputusan.
+  reviewPhotoKey      String?            @map("review_photo_key") @db.VarChar(255)
+  rejectReason        String?            @map("reject_reason") @db.VarChar(255)
+  createdById         String?            @map("created_by") @db.Uuid
+  reviewedById        String?            @map("reviewed_by") @db.Uuid
+  reviewedAt          DateTime?          @map("reviewed_at") @db.Timestamptz(3)
+  createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  employee          Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  duplicateEmployee Employee?      @relation("FaceDuplicate", fields: [duplicateEmployeeId], references: [id], onDelete: SetNull)
+  createdBy         User?          @relation("FaceEnrollmentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  reviewedBy        User?          @relation("FaceEnrollmentReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  templates         FaceTemplate[]
+
+  @@index([employeeId, status])
+  @@index([status, createdAt])
+  @@map("face_enrollments")
+}
+
+/// Embedding wajah satu foto, terenkripsi AES-256-GCM (T-05.08). Pencarian kemiripan
+/// dilakukan di API setelah dekripsi (lihat apps/api/src/face/face-gallery.service.ts).
+model FaceTemplate {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  enrollmentId String   @map("enrollment_id") @db.Uuid
+  employeeId   String   @map("employee_id") @db.Uuid
+  /// [versi 1 byte][IV 12 byte][tag 16 byte][ciphertext float32 LE]; AAD = id template + id karyawan.
+  embeddingEnc Bytes    @map("embedding_enc")
+  /// Sidik jari kunci enkripsi (8 hex pertama SHA-256 kunci), untuk rotasi kunci.
+  keyId        String   @map("key_id") @db.VarChar(16)
+  pose         FacePose @default(FRONT)
+  qualityScore Float    @map("quality_score") @db.Real
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  enrollment FaceEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  employee   Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId])
+  @@index([enrollmentId])
+  @@map("face_templates")
+}
+
+// ---------------------------------------------------------------------
+//  Shift, jadwal & hari libur
+// ---------------------------------------------------------------------
+
+model Shift {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  companyId        String    @map("company_id") @db.Uuid
+  name             String    @db.VarChar(100)
+  code             String    @db.VarChar(20)
+  /// Menit sejak tengah malam waktu lokal (mis. 08:00 = 480).
+  startMinute      Int       @map("start_minute") @db.SmallInt
+  endMinute        Int       @map("end_minute") @db.SmallInt
+  /// true jika jam pulang jatuh di hari berikutnya (shift malam).
+  crossesMidnight  Boolean   @default(false) @map("crosses_midnight")
+  lateToleranceMin Int       @default(0) @map("late_tolerance_min") @db.SmallInt
+  /// Berapa menit sebelum jam masuk check-in sudah diperbolehkan.
+  earlyCheckinMin  Int       @default(60) @map("early_checkin_min") @db.SmallInt
+  breakMinutes     Int       @default(60) @map("break_minutes") @db.SmallInt
+  color            String?   @db.VarChar(7)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  company      Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  scheduleDays WorkScheduleDay[]
+  attendances  Attendance[]
+
+  @@unique([companyId, code])
+  @@map("shifts")
+}
+
+/// Pola jadwal berulang, mis. "5 hari kerja" (siklus 7 hari) atau rotasi 3 shift (siklus N hari).
+model WorkSchedule {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  companyId String    @map("company_id") @db.Uuid
+  name      String    @db.VarChar(100)
+  /// Panjang siklus dalam hari. 7 = mingguan (hari ke-0 = Senin).
+  cycleDays Int       @default(7) @map("cycle_days") @db.SmallInt
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  company     Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  days        WorkScheduleDay[]
+  assignments ScheduleAssignment[]
+
+  @@map("work_schedules")
+}
+
+model WorkScheduleDay {
+  id         String  @id @default(uuid(7)) @db.Uuid
+  scheduleId String  @map("schedule_id") @db.Uuid
+  /// Indeks hari dalam siklus, 0..cycleDays-1.
+  dayIndex   Int     @map("day_index") @db.SmallInt
+  /// Null = hari libur dalam pola.
+  shiftId    String? @map("shift_id") @db.Uuid
+
+  schedule WorkSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  shift    Shift?       @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+
+  @@unique([scheduleId, dayIndex])
+  @@map("work_schedule_days")
+}
+
+model ScheduleAssignment {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  employeeId      String    @map("employee_id") @db.Uuid
+  scheduleId      String    @map("schedule_id") @db.Uuid
+  startDate       DateTime  @map("start_date") @db.Date
+  /// Null = berlaku tanpa batas.
+  endDate         DateTime? @map("end_date") @db.Date
+  /// Tanggal acuan hari ke-0 siklus (untuk pola rotasi).
+  cycleAnchorDate DateTime  @map("cycle_anchor_date") @db.Date
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  employee Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  schedule WorkSchedule @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+
+  @@index([employeeId, startDate])
+  @@map("schedule_assignments")
+}
+
+model Holiday {
+  id        String      @id @default(uuid(7)) @db.Uuid
+  companyId String      @map("company_id") @db.Uuid
+  date      DateTime    @db.Date
+  name      String      @db.VarChar(150)
+  type      HolidayType @default(NATIONAL)
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, date])
+  @@map("holidays")
+}
+
+/// Izin kerja jarak jauh (WFH/remote) untuk tanggal tertentu (T-04.10).
+/// Pada tanggal ini geofence tidak diwajibkan, sama seperti Employee.allowRemote.
+model RemoteWorkDay {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  employeeId  String   @map("employee_id") @db.Uuid
+  date        DateTime @db.Date
+  reason      String?  @db.VarChar(255)
+  createdById String?  @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  employee  Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  createdBy User?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([employeeId, date])
+  @@index([date])
+  @@map("remote_work_days")
+}
+
+// ---------------------------------------------------------------------
+//  Absensi
+// ---------------------------------------------------------------------
+
+/// Satu baris per karyawan per tanggal kerja (gabungan check-in & check-out).
+model Attendance {
+  id                String            @id @default(uuid(7)) @db.Uuid
+  employeeId        String            @map("employee_id") @db.Uuid
+  /// Tanggal kerja lokal (shift malam tetap tercatat di tanggal mulai shift).
+  workDate          DateTime          @map("work_date") @db.Date
+  shiftId           String?           @map("shift_id") @db.Uuid
+  status            AttendanceStatus
+  checkInAt         DateTime?         @map("check_in_at") @db.Timestamptz(3)
+  checkOutAt        DateTime?         @map("check_out_at") @db.Timestamptz(3)
+  lateMinutes       Int               @default(0) @map("late_minutes")
+  earlyLeaveMinutes Int               @default(0) @map("early_leave_minutes")
+  workMinutes       Int               @default(0) @map("work_minutes")
+  overtimeMinutes   Int               @default(0) @map("overtime_minutes")
+  /// Metode check-in yang diterima.
+  source            AttendanceMethod?
+  isRemote          Boolean           @default(false) @map("is_remote")
+  note              String?
+  /// Diisi bila baris dibuat dari cuti yang disetujui (dihapus/dikembalikan saat cuti dibatalkan).
+  leaveRequestId    String?           @map("leave_request_id") @db.Uuid
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  employee     Employee               @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  shift        Shift?                 @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  leaveRequest LeaveRequest?          @relation(fields: [leaveRequestId], references: [id], onDelete: SetNull)
+  logs         AttendanceLog[]
+  corrections  AttendanceCorrection[]
+
+  @@unique([employeeId, workDate])
+  @@index([leaveRequestId])
+  @@index([workDate, status])
+  @@map("attendances")
+}
+
+/// Setiap percobaan absen (diterima maupun ditolak) beserta buktinya.
+model AttendanceLog {
+  id             String              @id @default(uuid(7)) @db.Uuid
+  attendanceId   String?             @map("attendance_id") @db.Uuid
+  /// Disimpan juga di sini agar percobaan yang ditolak (tanpa attendance) tetap bisa ditelusuri.
+  employeeId     String?             @map("employee_id") @db.Uuid
+  type           AttendanceLogType
+  method         AttendanceMethod
+  /// Tanggal kerja yang dituju (untuk percobaan ditolak / menunggu review yang belum punya attendance).
+  workDate       DateTime?           @map("work_date") @db.Date
+  /// Lokasi kerja yang dicocokkan (geofence) atau lokasi kiosk.
+  workLocationId String?             @map("work_location_id") @db.Uuid
+  /// Akun kiosk yang mencatat absen (metode KIOSK).
+  kioskUserId    String?             @map("kiosk_user_id") @db.Uuid
+  occurredAt     DateTime            @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  latitude       Decimal?            @db.Decimal(9, 6)
+  longitude      Decimal?            @db.Decimal(9, 6)
+  accuracyM      Float?              @map("accuracy_m") @db.Real
+  distanceM      Float?              @map("distance_m") @db.Real
+  faceScore      Float?              @map("face_score") @db.Real
+  livenessScore  Float?              @map("liveness_score") @db.Real
+  photoKey       String?             @map("photo_key")
+  deviceId       String?             @map("device_id") @db.Uuid
+  ip             String?             @db.VarChar(45)
+  userAgent      String?             @map("user_agent") @db.VarChar(255)
+  /// Kunci idempotensi dari klien agar request yang diulang tidak tercatat dua kali.
+  idempotencyKey String?             @unique @map("idempotency_key") @db.VarChar(64)
+  result         AttendanceLogResult
+  /// Kode alasan penolakan, mis. OUTSIDE_GEOFENCE, FACE_MISMATCH, LIVENESS_FAILED.
+  rejectReason   String?             @map("reject_reason") @db.VarChar(50)
+  /// Penanda anomali (T-06.09), mis. LOW_ACCURACY, IMPOSSIBLE_TRAVEL, MOCK_LOCATION, REMOTE.
+  flags          String[]            @default([])
+  /// Catatan karyawan (fallback) atau peninjau.
+  note           String?             @db.VarChar(500)
+  reviewedById   String?             @map("reviewed_by") @db.Uuid
+  reviewedAt     DateTime?           @map("reviewed_at") @db.Timestamptz(3)
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  attendance   Attendance?   @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
+  device       Device?       @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  employee     Employee?     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workLocation WorkLocation? @relation(fields: [workLocationId], references: [id], onDelete: SetNull)
+  reviewedBy   User?         @relation("AttendanceLogReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  kioskUser    User?         @relation("AttendanceLogKiosk", fields: [kioskUserId], references: [id], onDelete: SetNull)
+
+  @@index([attendanceId])
+  @@index([employeeId, occurredAt])
+  @@index([result, occurredAt])
+  @@map("attendance_logs")
+}
+
+model AttendanceCorrection {
+  id                String        @id @default(uuid(7)) @db.Uuid
+  employeeId        String        @map("employee_id") @db.Uuid
+  /// Null jika karyawan sama sekali tidak tercatat pada tanggal tsb.
+  attendanceId      String?       @map("attendance_id") @db.Uuid
+  workDate          DateTime      @map("work_date") @db.Date
+  requestedCheckIn  DateTime?     @map("requested_check_in") @db.Timestamptz(3)
+  requestedCheckOut DateTime?     @map("requested_check_out") @db.Timestamptz(3)
+  reason            String
+  attachmentKey     String?       @map("attachment_key")
+  status            RequestStatus @default(PENDING)
+  decidedAt         DateTime?     @map("decided_at") @db.Timestamptz(3)
+  cancelledAt       DateTime?     @map("cancelled_at") @db.Timestamptz(3)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  employee   Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  attendance Attendance? @relation(fields: [attendanceId], references: [id], onDelete: SetNull)
+
+  @@index([employeeId, status])
+  @@map("attendance_corrections")
+}
+
+// ---------------------------------------------------------------------
+//  Cuti & lembur
+// ---------------------------------------------------------------------
+
+model LeaveType {
+  id                 String           @id @default(uuid(7)) @db.Uuid
+  companyId          String           @map("company_id") @db.Uuid
+  code               String           @db.VarChar(20)
+  name               String           @db.VarChar(100)
+  /// Status absensi yang dipakai saat cuti disetujui (LEAVE / PERMIT / SICK).
+  attendanceStatus   AttendanceStatus @default(LEAVE) @map("attendance_status")
+  /// Null = tanpa kuota (mis. sakit dengan surat dokter).
+  annualQuota        Decimal?         @map("annual_quota") @db.Decimal(5, 1)
+  /// Akrual bulanan (true) atau diberikan penuh di awal tahun (false).
+  accrueMonthly      Boolean          @default(false) @map("accrue_monthly")
+  carryOverMax       Decimal          @default(0) @map("carry_over_max") @db.Decimal(5, 1)
+  requiresAttachment Boolean          @default(false) @map("requires_attachment")
+  isPaid             Boolean          @default(true) @map("is_paid")
+  allowNegative      Boolean          @default(false) @map("allow_negative")
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt          DateTime?        @map("deleted_at") @db.Timestamptz(3)
+
+  company  Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  balances LeaveBalance[]
+  requests LeaveRequest[]
+
+  @@unique([companyId, code])
+  @@map("leave_types")
+}
+
+model LeaveBalance {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  employeeId  String   @map("employee_id") @db.Uuid
+  leaveTypeId String   @map("leave_type_id") @db.Uuid
+  year        Int      @db.SmallInt
+  entitled    Decimal  @default(0) @db.Decimal(5, 1)
+  used        Decimal  @default(0) @db.Decimal(5, 1)
+  carriedOver Decimal  @default(0) @map("carried_over") @db.Decimal(5, 1)
+  /// Penyesuaian manual oleh HR (positif/negatif).
+  adjustment  Decimal  @default(0) @db.Decimal(5, 1)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  employee    Employee                 @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveType   LeaveType                @relation(fields: [leaveTypeId], references: [id], onDelete: Cascade)
+  adjustments LeaveBalanceAdjustment[]
+
+  @@unique([employeeId, leaveTypeId, year])
+  @@map("leave_balances")
+}
+
+/// Riwayat penyesuaian saldo cuti manual oleh HR.
+model LeaveBalanceAdjustment {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  balanceId   String   @map("balance_id") @db.Uuid
+  delta       Decimal  @db.Decimal(5, 1)
+  note        String   @db.VarChar(500)
+  createdById String?  @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  balance   LeaveBalance @relation(fields: [balanceId], references: [id], onDelete: Cascade)
+  createdBy User?        @relation("LeaveAdjustmentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([balanceId])
+  @@map("leave_balance_adjustments")
+}
+
+model LeaveRequest {
+  id            String        @id @default(uuid(7)) @db.Uuid
+  employeeId    String        @map("employee_id") @db.Uuid
+  leaveTypeId   String        @map("leave_type_id") @db.Uuid
+  startDate     DateTime      @map("start_date") @db.Date
+  endDate       DateTime      @map("end_date") @db.Date
+  halfDay       Boolean       @default(false) @map("half_day")
+  /// Hari kerja efektif (tanpa akhir pekan & hari libur).
+  totalDays     Decimal       @map("total_days") @db.Decimal(5, 1)
+  reason        String
+  attachmentKey String?       @map("attachment_key")
+  status        RequestStatus @default(PENDING)
+  /// Waktu keputusan akhir (disetujui/ditolak).
+  decidedAt     DateTime?     @map("decided_at") @db.Timestamptz(3)
+  cancelledAt   DateTime?     @map("cancelled_at") @db.Timestamptz(3)
+  cancelReason  String?       @map("cancel_reason") @db.VarChar(500)
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  employee    Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveType   LeaveType    @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+  attendances Attendance[]
+
+  @@index([employeeId, startDate])
+  @@index([status])
+  @@map("leave_requests")
+}
+
+model OvertimeRequest {
+  id              String        @id @default(uuid(7)) @db.Uuid
+  employeeId      String        @map("employee_id") @db.Uuid
+  workDate        DateTime      @map("work_date") @db.Date
+  startAt         DateTime      @map("start_at") @db.Timestamptz(3)
+  endAt           DateTime      @map("end_at") @db.Timestamptz(3)
+  minutes         Int
+  /// Menit lembur yang terverifikasi dari jam absen aktual.
+  verifiedMinutes Int?          @map("verified_minutes")
+  reason          String
+  status          RequestStatus @default(PENDING)
+  decidedAt       DateTime?     @map("decided_at") @db.Timestamptz(3)
+  cancelledAt     DateTime?     @map("cancelled_at") @db.Timestamptz(3)
+  cancelReason    String?       @map("cancel_reason") @db.VarChar(500)
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, workDate])
+  @@index([status])
+  @@map("overtime_requests")
+}
+
+// ---------------------------------------------------------------------
+//  Persetujuan
+// ---------------------------------------------------------------------
+
+model ApprovalFlow {
+  id          String              @id @default(uuid(7)) @db.Uuid
+  companyId   String              @map("company_id") @db.Uuid
+  requestType ApprovalRequestType @map("request_type")
+  name        String              @db.VarChar(100)
+  isActive    Boolean             @default(true) @map("is_active")
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  company Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  steps   ApprovalFlowStep[]
+
+  @@unique([companyId, requestType])
+  @@map("approval_flows")
+}
+
+model ApprovalFlowStep {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  flowId       String       @map("flow_id") @db.Uuid
+  stepOrder    Int          @map("step_order") @db.SmallInt
+  approverType ApproverType @map("approver_type")
+  /// Wajib jika approverType = ROLE.
+  roleId       String?      @map("role_id") @db.Uuid
+
+  flow ApprovalFlow @relation(fields: [flowId], references: [id], onDelete: Cascade)
+  role Role?        @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@unique([flowId, stepOrder])
+  @@map("approval_flow_steps")
+}
+
+/// Jejak persetujuan untuk satu pengajuan (polimorfik: requestType + requestId).
+model Approval {
+  id              String              @id @default(uuid(7)) @db.Uuid
+  requestType     ApprovalRequestType @map("request_type")
+  requestId       String              @map("request_id") @db.Uuid
+  stepOrder       Int                 @map("step_order") @db.SmallInt
+  /// Perusahaan & karyawan pemohon (untuk cakupan langkah berbasis peran & larangan menyetujui diri sendiri).
+  companyId       String              @map("company_id") @db.Uuid
+  employeeId      String              @map("employee_id") @db.Uuid
+  approverType    ApproverType        @map("approver_type")
+  /// Penyetuju tertentu (atasan langsung / kepala departemen).
+  approverId      String?             @map("approver_id") @db.Uuid
+  /// Langkah berbasis peran: siapa pun dengan peran ini di perusahaan pemohon.
+  roleId          String?             @map("role_id") @db.Uuid
+  /// Diisi jika persetujuan didelegasikan.
+  delegatedFromId String?             @map("delegated_from_id") @db.Uuid
+  status          RequestStatus       @default(PENDING)
+  note            String?             @db.VarChar(500)
+  /// Pengguna yang benar-benar mengambil keputusan.
+  actedById       String?             @map("acted_by_id") @db.Uuid
+  actedAt         DateTime?           @map("acted_at") @db.Timestamptz(3)
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  approver User?    @relation("ApprovalApprover", fields: [approverId], references: [id], onDelete: SetNull)
+  actedBy  User?    @relation("ApprovalActedBy", fields: [actedById], references: [id], onDelete: SetNull)
+  role     Role?    @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([requestType, requestId, stepOrder])
+  @@index([approverId, status])
+  @@index([roleId, companyId, status])
+  @@index([employeeId])
+  @@map("approvals")
+}
+
+// ---------------------------------------------------------------------
+//  Notifikasi & audit
+// ---------------------------------------------------------------------
+
+model Notification {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  type      String    @db.VarChar(50)
+  title     String    @db.VarChar(200)
+  body      String
+  data      Json?
+  readAt    DateTime? @map("read_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+/// Delegasi persetujuan: selama rentang tanggal, delegate boleh memutuskan langkah milik delegator.
+model ApprovalDelegation {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  companyId   String    @map("company_id") @db.Uuid
+  delegatorId String    @map("delegator_id") @db.Uuid
+  delegateId  String    @map("delegate_id") @db.Uuid
+  startDate   DateTime  @map("start_date") @db.Date
+  endDate     DateTime  @map("end_date") @db.Date
+  reason      String?   @db.VarChar(500)
+  createdById String?   @map("created_by_id") @db.Uuid
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  delegator User    @relation("DelegationDelegator", fields: [delegatorId], references: [id], onDelete: Cascade)
+  delegate  User    @relation("DelegationDelegate", fields: [delegateId], references: [id], onDelete: Cascade)
+  createdBy User?   @relation("DelegationCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([delegateId, startDate, endDate])
+  @@index([delegatorId, startDate, endDate])
+  @@map("approval_delegations")
+}
+
+/// Langganan Web Push (PWA) per perangkat/browser.
+model PushSubscription {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  endpoint   String    @unique
+  p256dh     String
+  auth       String
+  userAgent  String?   @map("user_agent") @db.VarChar(300)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("push_subscriptions")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  companyId   String?  @map("company_id") @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  /// Mis. "employee.update", "face.reset", "attendance.manual".
+  action      String   @db.VarChar(100)
+  entity      String   @db.VarChar(50)
+  entityId    String?  @map("entity_id") @db.VarChar(64)
+  before      Json?
+  after       Json?
+  ip          String?  @db.VarChar(45)
+  userAgent   String?  @map("user_agent") @db.VarChar(255)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  company   Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  actorUser User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([entity, entityId])
+  @@index([actorUserId, createdAt])
+  @@index([companyId, createdAt])
+  @@index([action, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
+}

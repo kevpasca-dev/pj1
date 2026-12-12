@@ -1,0 +1,28 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+# Skrip install paket pihak ketiga diblokir kecuali diizinkan di sini.
+allowBuilds:
+  # Telemetri dari swagger-ui-dist; tidak diperlukan.
+  '@scarf/scarf': false
+  # Prisma mengunduh binary schema engine; esbuild dipakai tsx (menjalankan seed).
+  '@prisma/engines': true
+  prisma: true
+  esbuild: true
+  # Akselerasi native opsional untuk msgpackr (BullMQ); ada fallback JavaScript.
+  msgpackr-extract: false
+  # Binary CPU sudah dibundel; postinstall hanya mengunduh tambahan (mis. CUDA) yang tidak dipakai.
+  onnxruntime-node: false
+  # Dependensi testcontainers (klien Docker): modul native opsional, ada fallback JavaScript.
+  cpu-features: false
+  ssh2: false
+  protobufjs: false
+
+minimumReleaseAgeExclude:
+  - '@mediapipe/tasks-vision@1.4.0'
+
+# Patch keamanan dependensi transitif (T-10.08).
+overrides:
+  # exceljs@4.4.0 → unzipper ^0.10.11 rentan Zip Slip (GHSA-2756-j7rr-9464); 0.12.5 sudah diperbaiki.
+  unzipper: 0.12.5

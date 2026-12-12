@@ -1,0 +1,51 @@
+# Aturan peringatan (T-12.06). Hubungkan Alertmanager/Grafana Alerting untuk notifikasi.
+groups:
+  - name: hris
+    rules:
+      - alert: ApiDown
+        expr: up{job="hris-api"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: API tidak bisa dikikis selama 2 menit
+
+      - alert: ApiErrorRateTinggi
+        expr: |
+          sum(rate(hris_http_request_duration_seconds_count{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(hris_http_request_duration_seconds_count[5m])), 1e-9) > 0.02
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: Lebih dari 2% permintaan API berakhir 5xx
+
+      - alert: CheckinLambat
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(
+            hris_http_request_duration_seconds_bucket{route=~"/api/v1/attendance/check-(in|out)"}[5m]))) > 1.5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: p95 absen di atas 1,5 detik (target PRD)
+
+      - alert: PenolakanWajahMelonjak
+        expr: |
+          sum(rate(hris_attendance_rejections_total{reason=~"FACE_.*|LIVENESS_.*"}[15m]))
+            / clamp_min(sum(rate(hris_attendance_attempts_total{method="FACE"}[15m])), 1e-9) > 0.25
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: Lebih dari 25% absen wajah ditolak (cek kamera/pencahayaan/ambang)
+
+      - alert: AntreanGagal
+        expr: sum by (queue) (hris_queue_jobs{state="failed"}) > 10
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: 'Job gagal menumpuk di antrean {{ $labels.queue }}'
+
+      - alert: EventLoopTersendat
+        expr: hris_nodejs_eventloop_lag_p99_seconds > 0.5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: Event loop API tersendat (>500 ms p99)

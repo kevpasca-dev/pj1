@@ -1,0 +1,97 @@
+name: Uji beban (k6)
+
+# T-11.05: dijalankan manual. Membangun API dengan FACE_ENGINE=synthetic di runner, membuat N
+# karyawan berwajah sintetis, lalu k6 menembakkan N check-in bersamaan dan mencatat p95.
+# Catatan: mesin sintetis tidak menjalankan model ONNX; biaya inferensi model diukur terpisah
+# dengan `pnpm --filter @hris/api face:eval` (lihat docs/qa.md).
+on:
+  workflow_dispatch:
+    inputs:
+      users:
+        description: Jumlah check-in bersamaan
+        default: '200'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  k6:
+    name: k6 — check-in bersamaan
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: hris
+          POSTGRES_PASSWORD: hris_load_password
+          POSTGRES_DB: hris_load
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hris -d hris_load"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+    env:
+      DATABASE_URL: postgresql://hris:hris_load_password@localhost:5432/hris_load
+      REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:deploy
+      - run: pnpm turbo run build --filter=@hris/api
+
+      - name: Jalankan API (mesin wajah sintetis) & S3 palsu
+        working-directory: apps/api
+        run: |
+          node ../web/e2e/support/fake-s3-server.mjs 4199 &
+          export JWT_ACCESS_SECRET=$(openssl rand -base64 48 | tr -d '\n')
+          export TOKEN_HASH_SECRET=$(openssl rand -base64 48 | tr -d '\n')
+          export FACE_EMBEDDING_KEY=$(openssl rand -base64 32 | tr -d '\n')
+          NODE_ENV=development PORT=4000 LOG_LEVEL=warn FACE_ENGINE=synthetic \
+          S3_ENDPOINT=http://127.0.0.1:4199 S3_ACCESS_KEY=load S3_SECRET_KEY=load-secret-key \
+          MAIL_TRANSPORT=memory MAIL_QUEUE=false ATTENDANCE_JOBS=false LEAVE_JOBS=false \
+          NOTIFICATION_JOBS=false PRIVACY_JOBS=false DATABASE_POOL_MAX=20 \
+          nohup node dist/main.js > api.log 2>&1 &
+          for i in $(seq 1 60); do curl -fs http://localhost:4000/api/v1/health >/dev/null && break; sleep 1; done
+
+      - name: Data uji beban
+        working-directory: apps/api
+        run: node dist/cli/load-test-seed.js
+        env:
+          LOAD_API_URL: http://localhost:4000/api/v1
+          LOAD_USERS: ${{ inputs.users }}
+          LOAD_OUT_DIR: ${{ github.workspace }}/load/data
+
+      - uses: grafana/setup-k6-action@v1
+
+      - name: k6
+        uses: grafana/run-k6-action@v1
+        env:
+          API_URL: http://localhost:4000/api/v1
+          VUS: ${{ inputs.users }}
+          LOAD_DATA_DIR: ${{ github.workspace }}/load/data
+        with:
+          path: load/k6/checkin.js
+          flags: --summary-export=load/summary.json
+
+      - name: Unggah ringkasan & log API
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-checkin
+          path: |
+            load/summary.json
+            apps/api/api.log
+          retention-days: 14

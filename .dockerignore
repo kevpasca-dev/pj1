@@ -1,0 +1,23 @@
+# Konteks build image (root repo). Jangan kirim rahasia, artefak lokal, atau data uji.
+**/node_modules
+**/.turbo
+**/.next
+**/dist
+**/coverage
+**/*.tsbuildinfo
+**/.env
+**/.env.*
+!**/.env.example
+**/generated
+.git
+.github
+.husky
+.claude
+docs
+load
+apps/api/models
+apps/web/e2e/.state
+apps/web/e2e/.results
+apps/web/e2e/.report
+docker/**/data
+*.log

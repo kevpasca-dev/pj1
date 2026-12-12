@@ -1,0 +1,160 @@
+# CD (T-12.04): build image → push GHCR → deploy staging → (persetujuan) → production.
+#
+# Pemicu: tag `v*` (rilis) atau manual (workflow_dispatch) dengan tag yang sudah ada.
+# Persiapan sekali di GitHub (Settings → Environments):
+#   - environment `staging` dan `production` (production: aktifkan "Required reviewers");
+#   - secret per environment: DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY (kunci privat khusus deploy),
+#     DEPLOY_KNOWN_HOSTS (keluaran `ssh-keyscan -H host`), DEPLOY_PATH (mis. /opt/hris);
+#   - variabel per environment: APP_URL (mis. https://hris.example.com) untuk smoke test.
+# Server menjalankan docker/deploy.sh (pull, backup, migrasi, ganti container, cek sehat, rollback).
+name: CD
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag rilis yang di-deploy (mis. v1.2.3)
+        required: true
+      skip_production:
+        description: Hanya staging
+        type: boolean
+        default: false
+
+concurrency:
+  group: cd-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  images:
+    name: Build & push image
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: hris-api
+            file: apps/api/Dockerfile
+            target: runtime
+          - name: hris-migrate
+            file: apps/api/Dockerfile
+            target: migrate
+          - name: hris-web
+            file: apps/web/Dockerfile
+            target: runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Nama image (huruf kecil)
+        id: img
+        run: echo "ref=${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.name }}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & push
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
+          push: true
+          provenance: true
+          sbom: true
+          tags: |
+            ${{ steps.img.outputs.ref }}:${{ env.TAG }}
+            ${{ steps.img.outputs.ref }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.TAG }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+      - name: Atestasi asal-usul build
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ steps.img.outputs.ref }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  deploy-staging:
+    name: Deploy staging
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: staging
+      url: ${{ vars.APP_URL }}
+    steps:
+      - &ssh-setup
+        name: Siapkan SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - &deploy
+        name: Deploy lewat SSH
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          DIR: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          ssh -i ~/.ssh/deploy -o BatchMode=yes "$USER@$HOST" bash -s -- "$DIR" "$TAG" <<'REMOTE'
+          set -euo pipefail
+          cd "$1"
+          git fetch --tags --force origin
+          git checkout --force "refs/tags/$2"
+          docker/deploy.sh "$2"
+          REMOTE
+      - &smoke
+        name: Smoke test
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          for path in /login /manifest.webmanifest /sw.js; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --retry 5 --retry-delay 5 "$APP_URL$path")
+            echo "$path → $code"; [ "$code" = 200 ] || exit 1
+          done
+          # API & metrik tidak boleh terekspos lewat domain publik.
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$APP_URL/api/v1/health")
+          echo "/api/v1/health → $code"; [ "$code" = 404 ] || exit 1
+
+  deploy-production:
+    name: Deploy production
+    needs: deploy-staging
+    if: ${{ !inputs.skip_production }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: ${{ vars.APP_URL }}
+    steps:
+      - *ssh-setup
+      - *deploy
+      - *smoke

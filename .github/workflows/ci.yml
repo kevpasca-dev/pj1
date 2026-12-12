@@ -1,0 +1,146 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NEXT_TELEMETRY_DISABLED: 1
+  TURBO_TELEMETRY_DISABLED: 1
+
+jobs:
+  verify:
+    name: Lint, typecheck, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      # Dipakai oleh test integrasi @hris/database dan e2e API.
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: hris
+          POSTGRES_PASSWORD: hris_dev_password
+          POSTGRES_DB: hris_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hris -d hris_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Cache Turborepo
+        uses: actions/cache@v4
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-
+
+      - name: Format check
+        run: pnpm format:check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit test
+        run: pnpm test
+
+      - name: Terapkan migrasi database
+        run: pnpm db:deploy
+        env:
+          DATABASE_URL: postgresql://hris:hris_dev_password@localhost:5432/hris_test
+
+      - name: Seed data demo (memastikan seed tetap jalan)
+        run: pnpm db:seed
+        env:
+          DATABASE_URL: postgresql://hris:hris_dev_password@localhost:5432/hris_test
+          SEED_DEFAULT_PASSWORD: Ci#Seed2026
+
+      - name: Cek skema & migrasi sinkron
+        run: pnpm --filter @hris/database exec prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+        env:
+          DATABASE_URL: postgresql://hris:hris_dev_password@localhost:5432/hris_test
+
+      - name: Test integrasi & E2E
+        run: pnpm test:e2e
+        env:
+          DATABASE_URL: postgresql://hris:hris_dev_password@localhost:5432/hris_test
+          REDIS_URL: redis://localhost:6379
+
+      - name: Build
+        run: pnpm build
+
+      - name: Pasang Chromium (headless) untuk E2E browser
+        run: pnpm --filter @hris/web exec playwright install --with-deps --only-shell chromium
+
+      - name: E2E browser (Playwright, kamera palsu)
+        run: pnpm test:browser
+        env:
+          DATABASE_URL: postgresql://hris:hris_dev_password@localhost:5432/hris_test
+          REDIS_URL: redis://localhost:6379
+
+      - name: Unggah laporan Playwright
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: apps/web/e2e/.report
+          retention-days: 7
+
+  e2e-testcontainers:
+    name: E2E API (Testcontainers)
+    # T-11.02: database & Redis dibuat sendiri oleh test (tanpa service container CI).
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: E2E API dengan Testcontainers
+        run: pnpm turbo run test:e2e --filter=@hris/api
+        env:
+          TESTCONTAINERS: '1'

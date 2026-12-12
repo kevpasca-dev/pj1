@@ -1,0 +1,43 @@
+# Reverse proxy produksi (T-12.03): sertifikat TLS otomatis (Let's Encrypt/ZeroSSL).
+# HTTPS wajib: kamera (getUserMedia), geolokasi, service worker, dan Web Push hanya jalan di
+# konteks aman. HTTP otomatis dialihkan ke HTTPS.
+{
+	email {$ACME_EMAIL}
+	servers {
+		# Hanya Caddy yang menetapkan X-Forwarded-For; nilai dari klien diabaikan.
+		trusted_proxies static private_ranges
+	}
+}
+
+(common) {
+	encode zstd gzip
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+	log {
+		output stdout
+		format json
+	}
+}
+
+{$APP_DOMAIN} {
+	import common
+	# API tidak diekspos: browser hanya bicara dengan web (BFF). Endpoint metrik tidak publik.
+	@internal path /api/* /metrics*
+	respond @internal 404
+	reverse_proxy web:3000 {
+		health_uri /login
+		health_interval 15s
+	}
+}
+
+# Object storage (MinIO) untuk URL presigned unggah/unduh dokumen & foto absen.
+{$STORAGE_DOMAIN} {
+	import common
+	request_body {
+		max_size 30MB
+	}
+	# Host asli diteruskan apa adanya (bawaan Caddy): tanda tangan presigned mencakup Host.
+	reverse_proxy minio:9000
+}

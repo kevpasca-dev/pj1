@@ -1,0 +1,7 @@
+{
+  "extends": "@hris/tsconfig/library.json",
+  "compilerOptions": {
+    "rootDir": "."
+  },
+  "include": ["src", "vitest.config.ts"]
+}

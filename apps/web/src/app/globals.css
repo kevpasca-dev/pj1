@@ -1,0 +1,26 @@
+@import 'tailwindcss';
+@import '@hris/ui/theme.css';
+
+/* Pindai kelas Tailwind yang dipakai di paket komponen bersama. */
+@source "../../../../packages/ui/src";
+
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+/* Palet grafik (divalidasi: CVD ΔE ≥ 12,6 terang & gelap). Warna mengikuti entitas, bukan urutan. */
+.viz-root {
+  --viz-series-1: #257de0;
+  --viz-series-2: #f47230;
+  --viz-series-3: #00b894;
+  --viz-grid: color-mix(in oklab, currentColor 12%, transparent);
+  --viz-axis: color-mix(in oklab, currentColor 55%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+  .viz-root {
+    --viz-series-1: #338ced;
+    --viz-series-2: #e76624;
+    --viz-series-3: #00a888;
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "name": "hris-face",
+  "private": true,
+  "description": "HRIS dengan absensi pengenalan wajah (NestJS + Next.js + PostgreSQL)",
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "clean": "turbo run clean",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "docker:up": "docker compose -f docker/docker-compose.dev.yml up -d",
+    "docker:down": "docker compose -f docker/docker-compose.dev.yml down",
+    "prepare": "husky",
+    "test:e2e": "turbo run test:e2e",
+    "db:generate": "pnpm --filter @hris/database db:generate",
+    "db:migrate": "pnpm --filter @hris/database db:migrate",
+    "db:deploy": "pnpm --filter @hris/database db:deploy",
+    "db:seed": "pnpm --filter @hris/database db:seed",
+    "db:reset": "pnpm --filter @hris/database db:reset",
+    "db:studio": "pnpm --filter @hris/database db:studio",
+    "test:browser": "turbo run test:browser"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.7.0",
+    "prettier": "^3.10.2",
+    "turbo": "^2.11.14",
+    "typescript": "^6.0.3"
+  }
+}

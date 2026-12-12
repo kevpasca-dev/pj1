@@ -1,0 +1,22 @@
+# Konfigurasi gitleaks (T-10.04). Aturan bawaan + pengecualian nilai contoh/tiruan yang
+# memang sengaja ada di repo (bukan secret sungguhan).
+title = "HRIS gitleaks"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Nilai contoh di .env.example, kunci tiruan test, dan file hasil build"
+paths = [
+  '''(^|/)\.env\.example$''',
+  '''(^|/)pnpm-lock\.yaml$''',
+  '''(^|/)(dist|\.next|node_modules|generated)/''',
+  '''^apps/api/test/''',
+  '''\.(spec|test|itest|e2e-spec)\.ts$''',
+]
+regexes = [
+  '''ganti-dengan-secret-acak''',
+  '''hris_dev_password''',
+  '''hris_minio_password''',
+  '''test-vapid-(public|private)-key''',
+]

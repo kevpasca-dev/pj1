@@ -164,8 +164,19 @@ for _ in $(seq 1 24); do
 done
 echo "  target hris-api: $target"
 case "$target" in up*) ;; *) fail "Prometheus tidak bisa mengikis API ($target)" ;; esac
-promq /api/v1/rules | jsq "(()=>{const r=j.data.groups.flatMap(g=>g.rules);const bad=r.filter(x=>x.health&&x.health!=='ok');console.log('  aturan alert:',r.length,'bermasalah:',bad.length);return r.length>=6&&bad.length===0})()" \
-  || fail "aturan alert Prometheus"
+# Aturan dievaluasi tiap evaluation_interval (30 dtk); sebelum itu health = "unknown".
+rules=""
+for _ in $(seq 1 18); do
+  rules=$(promq /api/v1/rules | jsq "(()=>{const r=j.data.groups.flatMap(g=>g.rules);const c=k=>r.filter(x=>x.health===k).length;const err=r.filter(x=>x.health==='err').map(x=>x.name+': '+x.lastError);return r.length+' aturan, ok='+c('ok')+' belum='+c('unknown')+(err.length?' GALAT '+err.join('; '):'')})()" || true)
+  case "$rules" in *GALAT*) break ;; *"belum=0"*) break ;; esac
+  sleep 5
+done
+echo "  aturan alert: $rules"
+case "$rules" in
+  *GALAT*) fail "aturan alert Prometheus: $rules" ;;
+  6\ aturan,\ ok=6\ belum=0) ;;
+  *) fail "aturan alert Prometheus belum dievaluasi/tidak lengkap: $rules" ;;
+esac
 promq '/api/v1/query?query=hris_http_request_duration_seconds_count' | jsq "(()=>{console.log('  seri hris_http_request_duration_seconds_count:',j.data.result.length);return j.data.result.length>0})()" \
   || fail "metrik HRIS tidak masuk Prometheus"
 gf() { curl -fsS -u "admin:$GRAFANA_PW" "http://127.0.0.1:3001$1"; }

@@ -1,0 +1,78 @@
+# Uji image & stack produksi di runner GitHub (Docker tersedia di sana, tidak di mesin dev):
+# build image api/migrate/web/postgres lalu jalankan docker/smoke-test.sh (compose produksi,
+# Caddy HTTPS lokal, migrasi, peran DB, bootstrap + login, backup WAL-G + uji restore).
+name: Docker
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/**'
+      - 'packages/**'
+      - 'docker/**'
+      - 'pnpm-lock.yaml'
+      - '.dockerignore'
+      - '.github/workflows/docker.yml'
+  pull_request:
+    paths:
+      - 'apps/**/Dockerfile'
+      - 'docker/**'
+      - 'pnpm-lock.yaml'
+      - '.dockerignore'
+      - '.github/workflows/docker.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Build image & uji asap compose produksi
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build hris-api
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          target: runtime
+          load: true
+          tags: local/hris-api:ci
+          cache-from: type=gha,scope=hris-api
+          cache-to: type=gha,mode=max,scope=hris-api
+
+      - name: Build hris-migrate
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          target: migrate
+          load: true
+          tags: local/hris-migrate:ci
+          cache-from: type=gha,scope=hris-api
+
+      - name: Build hris-web
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          target: runtime
+          load: true
+          tags: local/hris-web:ci
+          cache-from: type=gha,scope=hris-web
+          cache-to: type=gha,mode=max,scope=hris-web
+
+      - name: Uji asap
+        env:
+          IMAGE_REGISTRY: local
+          IMAGE_TAG: ci
+        run: bash docker/smoke-test.sh

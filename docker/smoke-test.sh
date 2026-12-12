@@ -116,8 +116,8 @@ echo "  https://files.localhost/healthz → $storage"
 end
 
 log "readiness & metrik (jaringan internal)"
-apijs() { "${C[@]}" exec -T api node -e "$1"; }
-apijs "fetch('http://127.0.0.1:4000/api/v1/health/ready').then(r=>r.json()).then(j=>{console.log(JSON.stringify(j));process.exit(j.data?.ready?0:1)})" \
+apijs() { "${C[@]}" exec -T api node -e "$1" "${@:2}"; }
+apijs "fetch('http://127.0.0.1:4000/api/v1/health/ready').then(r=>r.json()).then(j=>{console.log(JSON.stringify(j));process.exit((j.data??j).status==='ok'?0:1)})" \
   || fail "API belum siap"
 "${C[@]}" exec -T worker node -e "fetch('http://127.0.0.1:4001/health/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))" \
   || fail "worker belum siap"

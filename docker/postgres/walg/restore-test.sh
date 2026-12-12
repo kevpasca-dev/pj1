@@ -8,6 +8,11 @@ log() { echo "[restore-test] $(date -Is) $*"; }
 DIR="$(mktemp -d /tmp/hris-restore.XXXXXX)"
 PORT=55499
 cleanup() {
+  status=$?
+  if [ "$status" != 0 ] && [ -f "$DIR/restore.log" ]; then
+    log "GAGAL (kode $status); log PostgreSQL terakhir:"
+    tail -n 40 "$DIR/restore.log" >&2 || true
+  fi
   pg_ctl -D "$DIR" -m immediate stop >/dev/null 2>&1 || true
   rm -rf "$DIR"
 }
@@ -24,6 +29,9 @@ touch "$DIR/recovery.signal"
   echo "recovery_target_action = 'promote'"
   [ -n "${RESTORE_TARGET_TIME:-}" ] && echo "recovery_target_time = '${RESTORE_TARGET_TIME}'"
   echo "archive_mode = off"
+  # Tanpa hot standby: tidak ada syarat max_connections dkk. >= primer (primer memakai 200),
+  # dan koneksi baru diterima setelah recovery selesai & promote.
+  echo "hot_standby = off"
   echo "listen_addresses = ''"
   echo "unix_socket_directories = '/tmp'"
   echo "port = ${PORT}"

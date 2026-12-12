@@ -39,6 +39,8 @@ RUN find /out/api/node_modules/.pnpm -type d -name 'napi-v*' -path '*onnxruntime
 # ---------------------------------------------------------------- migrate
 # Job sekali jalan sebelum deploy: `prisma migrate deploy` (CLI Prisma = devDependency).
 FROM build AS migrate
+# Mesin skema Prisma butuh OpenSSL (tidak ada di bookworm-slim).
+RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
 WORKDIR /repo/packages/database
 USER node
 CMD ["./node_modules/.bin/prisma", "migrate", "deploy"]

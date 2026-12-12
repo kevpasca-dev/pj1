@@ -90,3 +90,44 @@ jobs:
           IMAGE_REGISTRY: local
           IMAGE_TAG: ci
         run: bash docker/smoke-test.sh
+
+  dev:
+    name: Compose dev (PostgreSQL + pgvector, Redis, S3, Mailpit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Nyalakan layanan dev (pnpm docker:up)
+        run: |
+          pnpm docker:up --wait --wait-timeout 180 postgres redis seaweedfs
+          pnpm docker:up
+          code=$(docker wait hris-storage-init)
+          docker logs hris-storage-init
+          [ "$code" = 0 ] || { echo "::error title=storage-init::kode keluar $code"; exit 1; }
+
+      - name: Migrasi & seed (alur dev)
+        env:
+          DATABASE_URL: postgresql://hris:hris_dev_password@localhost:5432/hris?schema=public
+        run: |
+          export SEED_DEFAULT_PASSWORD="Dev$(openssl rand -hex 8)A1"
+          pnpm --filter @hris/database build
+          pnpm db:deploy
+          pnpm db:seed
+
+      - name: Periksa layanan dari sisi aplikasi
+        run: node docker/dev-check.mjs
+
+      - name: Log layanan (bila gagal)
+        if: failure()
+        run: docker compose -f docker/docker-compose.dev.yml logs --tail 80

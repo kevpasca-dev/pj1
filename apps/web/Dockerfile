@@ -9,8 +9,10 @@ ENV PNPM_HOME=/pnpm \
     CI=true \
     TURBO_TELEMETRY_DISABLED=1 \
     NEXT_TELEMETRY_DISABLED=1
-RUN corepack enable
 WORKDIR /repo
+# Node 25+ tidak lagi membawa corepack: pasang pnpm sesuai "packageManager" di package.json.
+COPY package.json ./
+RUN npm install -g "$(node -p "require('./package.json').packageManager")" && pnpm --version
 
 FROM base AS build
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./

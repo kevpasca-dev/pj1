@@ -10,6 +10,7 @@ cd "$(dirname "$0")/.."
 
 : "${IMAGE_REGISTRY:?isi IMAGE_REGISTRY}" "${IMAGE_TAG:?isi IMAGE_TAG}"
 ENV_FILE="$(mktemp)"
+OUT_FILE="$(mktemp)"
 C=(docker compose -p hris-smoke -f docker/docker-compose.prod.yml --env-file "$ENV_FILE")
 rnd() { openssl rand -hex "${1:-24}"; }
 log() { echo "::group::$*" 2>/dev/null || true; echo "[smoke] $*"; }
@@ -21,6 +22,7 @@ annotate() { # judul, isi multibaris → anotasi ::error (terlihat di ringkasan 
 }
 fail() {
   echo "[smoke] GAGAL: $*" >&2
+  tail -n 40 "$OUT_FILE" | cut -c1-300 | annotate "keluaran terakhir" || true
   "${C[@]}" ps -a --format 'table {{.Service}}\t{{.Status}}' 2>&1 | annotate "GAGAL: $*" || true
   for svc in migrate api worker web caddy postgres backup minio-init; do
     "${C[@]}" logs --no-color --tail 25 "$svc" 2>&1 | cut -c1-300 | annotate "log $svc" || true
@@ -31,7 +33,7 @@ fail() {
 trap 'echo "perintah gagal: $BASH_COMMAND" | annotate "smoke-test.sh baris $LINENO"' ERR
 cleanup() {
   "${C[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
-  rm -f "$ENV_FILE"
+  rm -f "$ENV_FILE" "$OUT_FILE"
 }
 trap cleanup EXIT
 
@@ -58,15 +60,18 @@ WALG_LIBSODIUM_KEY=$(rnd 32)
 SMTP_HOST=localhost
 MAIL_FROM=smoke@example.com
 METRICS_TOKEN=$(rnd 24)
+GRAFANA_ADMIN_PASSWORD=$(rnd)
 EOF
 METRICS_TOKEN=$(grep '^METRICS_TOKEN=' "$ENV_FILE" | cut -d= -f2)
 
 log "infrastruktur: postgres (+WAL-G), redis, minio"
-"${C[@]}" up -d --build --wait postgres redis minio || fail "infrastruktur tidak sehat"
+"${C[@]}" up -d --wait postgres redis minio >"$OUT_FILE" 2>&1 || fail "infrastruktur tidak sehat"
+cat "$OUT_FILE"
 end
 
 log "migrasi"
-"${C[@]}" run --rm migrate || fail "migrasi"
+"${C[@]}" run --rm migrate >"$OUT_FILE" 2>&1 || fail "migrasi"
+cat "$OUT_FILE"
 end
 
 log "peran database berhak minimum"
@@ -79,7 +84,8 @@ SQL
 end
 
 log "aplikasi: api, worker, web, caddy, backup (menunggu sehat, maks. 6 menit)"
-"${C[@]}" up -d --wait --wait-timeout 360 || fail "layanan tidak sehat"
+"${C[@]}" up -d --wait --wait-timeout 360 >"$OUT_FILE" 2>&1 || fail "layanan tidak sehat"
+cat "$OUT_FILE"
 "${C[@]}" ps
 end
 

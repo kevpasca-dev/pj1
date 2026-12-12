@@ -71,6 +71,20 @@ jobs:
           cache-from: type=gha,scope=hris-web
           cache-to: type=gha,mode=max,scope=hris-web
 
+      - name: Build hris-postgres (PostgreSQL 16 + pgvector + WAL-G)
+        uses: docker/build-push-action@v7
+        with:
+          context: docker/postgres
+          load: true
+          tags: hris-postgres:16-walg
+          cache-from: type=gha,scope=hris-postgres
+          cache-to: type=gha,mode=max,scope=hris-postgres
+
+      - name: Validasi compose produksi
+        run: |
+          cp docker/.env.prod.example /tmp/env.prod
+          docker compose -f docker/docker-compose.prod.yml --env-file /tmp/env.prod config --quiet
+
       - name: Uji asap
         env:
           IMAGE_REGISTRY: local

@@ -33,8 +33,8 @@
 | 9 | Dashboard & Laporan | 10 | 10 | 100% |
 | 10 | Keamanan, Privasi & Audit | 10 | 8 | 80% |
 | 11 | Testing & QA | 9 | 4 | 44% |
-| 12 | Deployment & Operasional | 10 | 4 | 40% |
-| **Total** | | **142** | **127** | **89%** |
+| 12 | Deployment & Operasional | 10 | 8 | 80% |
+| **Total** | | **142** | **131** | **92%** |
 
 ---
 
@@ -563,13 +563,13 @@ Sebuah task dianggap **selesai** jika:
 
 ### Fase 12 — Deployment & Operasional
 
-- [ ] **T-12.01** Dockerfile multi-stage untuk api & web (image ringan, non-root). `apps/api/Dockerfile` (target `runtime` + `migrate`), `apps/web/Dockerfile` (standalone), `.dockerignore`; Ditulis, belum dijalankan (butuh Docker/server): uji di staging.
-- [ ] **T-12.02** `docker-compose.prod.yml` / manifest Kubernetes (api, worker, web, postgres, redis, minio). `docker/docker-compose.prod.yml` + `.env.prod.example` (worker = `dist/worker.js`, profil `monitoring`); Ditulis, belum dijalankan (butuh Docker/server): uji di staging.
-- [ ] **T-12.03** Reverse proxy (Nginx/Caddy) dengan TLS otomatis (wajib HTTPS untuk kamera). `docker/Caddyfile` (API & metrik tidak publik); Ditulis, belum dijalankan (butuh Docker/server): uji di staging.
+- [x] **T-12.01** Dockerfile multi-stage untuk api & web (image ringan, non-root). `apps/api/Dockerfile` (target `runtime` + `migrate`), `apps/web/Dockerfile` (standalone), `.dockerignore`. Diuji di workflow `Docker` (`docker/smoke-test.sh`, runner GitHub): build image api/migrate/web/postgres.
+- [x] **T-12.02** `docker-compose.prod.yml` / manifest Kubernetes (api, worker, web, postgres, redis, minio). `docker/docker-compose.prod.yml` + `.env.prod.example` (worker = `dist/worker.js`, profil `monitoring`). Storage S3 memakai SeaweedFS karena image MinIO tidak lagi dipublikasikan. Diuji di workflow `Docker` (`docker/smoke-test.sh`, runner GitHub): semua layanan sehat, migrasi, peran DB berhak minimum, bootstrap + login, metrik.
+- [x] **T-12.03** Reverse proxy (Nginx/Caddy) dengan TLS otomatis (wajib HTTPS untuk kamera). `docker/Caddyfile` (API & metrik tidak publik). Diuji di workflow `Docker` (`docker/smoke-test.sh`, runner GitHub) dengan CA lokal Caddy: HTTPS, pengalihan HTTP→HTTPS, HSTS/CSP, API & metrik 404, domain storage. Sertifikat Let's Encrypt asli baru teruji saat domain staging tersedia.
 - [ ] **T-12.04** Pipeline CD: build image, push registry, migrasi DB, deploy staging → production. `.github/workflows/cd.yml` (GHCR, environment staging → production) + `docker/deploy.sh` (backup, migrasi, cek sehat, rollback); Ditulis, belum dijalankan (butuh Docker/server): uji di staging. Remote GitHub sudah ada; butuh server staging & secret environment.
 - [x] **T-12.05** Health check & readiness probe (`/health`: DB, Redis, model wajah termuat). `/api/v1/health` (liveness) & `/health/ready` (503 bila DB/Redis mati atau model masih dimuat); worker punya server sehat sendiri (port 4001).
 - [x] **T-12.06** Monitoring: Prometheus + Grafana (latensi, error rate, jumlah absen, skor wajah), Sentry. `apps/api/src/metrics/` (@prometheus-io/client, `/api/v1/metrics` ber-token), `docker/monitoring/` (scrape, alert, dasbor), Sentry API (`instrument.ts`) & web (`instrumentation.ts`) aktif bila `SENTRY_DSN` diisi.
-- [ ] **T-12.07** Backup PostgreSQL harian + PITR + uji restore terjadwal. WAL-G v3.0.10 (`docker/postgres/`), base backup harian + retensi + uji restore mingguan, prosedur di `docs/backup.md`; Ditulis, belum dijalankan (butuh Docker/server): uji di staging.
+- [x] **T-12.07** Backup PostgreSQL harian + PITR + uji restore terjadwal. WAL-G v3.0.10 (`docker/postgres/`), base backup harian + retensi + uji restore mingguan, prosedur di `docs/backup.md`. Diuji di workflow `Docker` (`docker/smoke-test.sh`, runner GitHub): arsip WAL, base backup, dan uji restore (recovery + cek data) ke SeaweedFS.
 - [x] **T-12.08** Konfigurasi PWA (manifest, ikon, service worker, mode offline untuk halaman statis). `app/manifest.ts`, ikon `scripts/generate-icons.mjs`, `public/sw.js` (cache aset statis + `offline.html`; halaman/data tidak di-cache).
 - [x] **T-12.09** Dokumentasi: panduan pengguna (karyawan, manager, HR), panduan admin, runbook operasional. `docs/panduan-pengguna.md`, `docs/panduan-admin.md`, `docs/runbook.md`, `docs/backup.md`.
 - [ ] **T-12.10** Go-live: migrasi data karyawan awal, sesi enrollment massal, pelatihan HR. Kegiatan organisasi; daftar periksa di `docs/go-live.md`, inisialisasi produksi `node dist/cli/bootstrap.js`.

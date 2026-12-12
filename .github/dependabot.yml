@@ -17,9 +17,21 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      # Semua action dalam satu PR agar mudah diuji bersama.
+      actions:
+        patterns: ['*']
     commit-message:
       prefix: 'ci(deps)'
+  # Image dasar di setiap Dockerfile (direktori harus berisi Dockerfile langsung).
   - package-ecosystem: docker
+    directories: ['/apps/api', '/apps/web', '/docker/postgres']
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: 'chore(docker)'
+  # Image layanan di docker-compose (dev & prod).
+  - package-ecosystem: docker-compose
     directory: /docker
     schedule:
       interval: monthly

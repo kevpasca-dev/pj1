@@ -21,7 +21,7 @@
 
 | Fase | Nama | Jumlah Task | Selesai | Progres |
 |---|---|---:|---:|---:|
-| 0 | Fondasi Monorepo | 12 | 11 | 92% |
+| 0 | Fondasi Monorepo | 12 | 12 | 100% |
 | 1 | Database & Prisma | 10 | 10 | 100% |
 | 2 | Autentikasi & Otorisasi | 12 | 12 | 100% |
 | 3 | Organisasi & Data Karyawan | 12 | 12 | 100% |
@@ -34,7 +34,7 @@
 | 10 | Keamanan, Privasi & Audit | 10 | 8 | 80% |
 | 11 | Testing & QA | 9 | 4 | 44% |
 | 12 | Deployment & Operasional | 10 | 8 | 80% |
-| **Total** | | **142** | **131** | **92%** |
+| **Total** | | **142** | **132** | **93%** |
 
 ---
 
@@ -387,7 +387,7 @@ Sebuah task dianggap **selesai** jika:
 - [x] **T-00.05** Scaffold `apps/web` (Next.js App Router, TypeScript, Tailwind, shadcn/ui).
 - [x] **T-00.06** Buat `packages/shared` (enum, tipe DTO, skema zod) dan pastikan dapat diimpor oleh api & web.
 - [x] **T-00.07** Buat `packages/ui` berisi komponen dasar (Button, Input, Table, Dialog, Toast).
-- [ ] **T-00.08** `docker/docker-compose.dev.yml`: PostgreSQL 16 + pgvector, Redis, MinIO, Mailpit. _(file siap; belum dijalankan karena Docker Desktop belum terinstal)_
+- [x] **T-00.08** `docker/docker-compose.dev.yml`: PostgreSQL 16 + pgvector, Redis, MinIO, Mailpit. Storage S3 = SeaweedFS (pengganti MinIO). Diuji di workflow `Docker` (job compose dev): `pnpm docker:up`, migrasi + seed, lalu `docker/dev-check.mjs` (ekstensi, Redis, presigned PUT/GET + CORS, Mailpit).
 - [x] **T-00.09** File `.env.example` untuk api & web; dokumentasi cara menjalankan lokal.
 - [x] **T-00.10** Husky + lint-staged + commitlint (Conventional Commits).
 - [x] **T-00.11** GitHub Actions CI: install, lint, typecheck, test, build (dengan cache Turborepo). _(lulus di GitHub `kevpasca-dev/pj1`: CI termasuk E2E browser & Testcontainers, serta workflow Keamanan)_

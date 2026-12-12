@@ -42,7 +42,7 @@ jobs:
       DATABASE_URL: postgresql://hris:hris_load_password@localhost:5432/hris_load
       REDIS_URL: redis://localhost:6379
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:

@@ -74,14 +74,27 @@ async function main() {
       });
     }
 
-    // Jadwal kerja setiap hari 08.00–17.00 agar uji tidak bergantung pada hari dijalankan.
+    // Jadwal setiap hari dengan shift 9 jam yang mulai ±30 menit dari SEKARANG (zona perusahaan),
+    // agar jendela check-in selalu terbuka kapan pun uji dijalankan (shift tetap 08.00 membuat
+    // check-in dini hari ditolak TOO_EARLY, mis. runner CI yang berjalan malam hari).
+    const [hh, mm] = new Intl.DateTimeFormat('en-GB', {
+      timeZone: TZ,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    })
+      .format(new Date())
+      .split(':')
+      .map(Number);
+    const startMinute = (Math.ceil((hh * 60 + mm + 30) / 15) * 15) % 1440;
     const shift = await prisma.shift.create({
       data: {
         companyId: company.id,
-        name: 'Reguler',
+        name: 'Uji',
         code: 'REG',
-        startMinute: 480,
-        endMinute: 1020,
+        startMinute,
+        endMinute: (startMinute + 540) % 1440,
+        crossesMidnight: startMinute + 540 >= 1440,
       },
     });
     const schedule = await prisma.workSchedule.create({

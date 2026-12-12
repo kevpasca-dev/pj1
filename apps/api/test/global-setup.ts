@@ -36,7 +36,10 @@ export default async function setup() {
     stop = async () => {
       await Promise.allSettled([postgres.stop(), redis.stop()]);
     };
-    process.env.DATABASE_URL = postgres.getConnectionUri();
+    // Testcontainers memberi `postgres://…`; validasi env API mewajibkan `postgresql://`.
+    process.env.DATABASE_URL = postgres
+      .getConnectionUri()
+      .replace(/^postgres:\/\//, 'postgresql://');
     process.env.REDIS_URL = `redis://${redis.getHost()}:${redis.getMappedPort(6379)}`;
   } catch (error) {
     if (forced) throw error;

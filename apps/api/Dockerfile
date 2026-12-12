@@ -27,12 +27,14 @@ RUN pnpm turbo run build --filter=@hris/api...
 # Model wajah ONNX (YuNet + SFace, opencv_zoo) diunduh & diverifikasi SHA-256 oleh skrip.
 RUN cd apps/api && node scripts/download-face-models.mjs
 # Bundel produksi: hanya dependensi runtime + paket workspace hasil build.
+# (Tanpa --offline: deploy menyusun lockfile sendiri dan bisa butuh paket yang tidak diambil fetch.)
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
-    pnpm --filter @hris/api deploy --prod --offline /out/api \
- && cp -r apps/api/models /out/api/models \
- # onnxruntime-node membawa binary semua OS (~290 MB); sisakan Linux saja.
- && find /out/api/node_modules/.pnpm -type d -name 'napi-v*' -path '*onnxruntime-node/bin/*' \
-      -exec sh -c 'for d in "$1"/*; do [ "$(basename "$d")" = linux ] || rm -rf "$d"; done' _ {} \;
+    pnpm --filter @hris/api deploy --prod /out/api
+RUN cp -r apps/api/models /out/api/models
+# onnxruntime-node membawa binary semua OS (~290 MB); sisakan Linux saja.
+RUN find /out/api/node_modules/.pnpm -type d -name 'napi-v*' -path '*onnxruntime-node/bin/*' \
+      -exec sh -c 'for d in "$1"/*; do [ "$(basename "$d")" = linux ] || rm -rf "$d"; done' _ {} \; \
+ && du -sh /out/api /out/api/node_modules /out/api/models
 
 # ---------------------------------------------------------------- migrate
 # Job sekali jalan sebelum deploy: `prisma migrate deploy` (CLI Prisma = devDependency).

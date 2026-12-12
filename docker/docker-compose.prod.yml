@@ -300,7 +300,7 @@ services:
 
   # ---------------------------------------------------------------- monitoring (T-12.06)
   prometheus:
-    image: prom/prometheus:v3.5.0
+    image: prom/prometheus:v3.16.0
     profiles: [monitoring]
     restart: unless-stopped
     command:
@@ -315,7 +315,7 @@ services:
     networks: [internal]
 
   grafana:
-    image: grafana/grafana:12.1.0
+    image: grafana/grafana:13.4.0
     profiles: [monitoring]
     restart: unless-stopped
     environment:

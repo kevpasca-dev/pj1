@@ -9,7 +9,7 @@ Spesifikasi lengkap dan daftar task ada di [PRD.md](PRD.md).
 | Backend   | NestJS 12 (ESM, Vitest) — `apps/api`                             |
 | Frontend  | Next.js 16 (App Router, Turbopack) + Tailwind CSS 4 — `apps/web` |
 | Database  | PostgreSQL 16 + pgvector                                         |
-| Pendukung | Redis, MinIO (S3), Mailpit (email dev)                           |
+| Pendukung | Redis, SeaweedFS (S3), Mailpit (email dev)                       |
 
 ## Struktur
 
@@ -31,7 +31,7 @@ docker/                docker-compose untuk development
 
 - **Node.js 22+** (disarankan versi pada `.nvmrc`)
 - **pnpm** (`npm i -g pnpm`)
-- **Docker Desktop** untuk PostgreSQL, Redis, MinIO, Mailpit
+- **Docker Desktop** untuk PostgreSQL, Redis, SeaweedFS (S3), Mailpit
 
 > Windows + Laragon: pastikan `node -v` menampilkan versi baru, bukan Node 18 bawaan Laragon.
 > Taruh `C:\Program Files\nodejs` sebelum folder Node Laragon di PATH.
@@ -42,7 +42,7 @@ docker/                docker-compose untuk development
 # 1. Install dependency
 pnpm install
 
-# 2. Jalankan layanan pendukung (PostgreSQL, Redis, MinIO, Mailpit)
+# 2. Jalankan layanan pendukung (PostgreSQL, Redis, SeaweedFS, Mailpit)
 pnpm docker:up
 
 # 3. Siapkan environment
@@ -79,14 +79,14 @@ Akun demo dari seed (password = `SEED_DEFAULT_PASSWORD` di `packages/database/.e
 - **Embedding wajah** (kolom `vector(512)`) ditulis & dicari lewat helper `insertFaceTemplate` / `findNearestActiveFaces`, bukan Prisma Client biasa.
 - Di NestJS, injeksikan `PrismaService`; untuk operasi atomik pakai `withTransaction(prisma, async (tx) => ...)`.
 
-| Layanan       | URL                                                          |
-| ------------- | ------------------------------------------------------------ |
-| Web           | http://localhost:3000                                        |
-| API           | http://localhost:4000/api/v1                                 |
-| Swagger       | http://localhost:4000/api/docs                               |
-| Health check  | http://localhost:4000/api/v1/health                          |
-| MinIO console | http://localhost:9001 (`hris_minio` / `hris_minio_password`) |
-| Mailpit       | http://localhost:8025                                        |
+| Layanan        | URL                                                                                          |
+| -------------- | -------------------------------------------------------------------------------------------- |
+| Web            | http://localhost:3000                                                                        |
+| API            | http://localhost:4000/api/v1                                                                 |
+| Swagger        | http://localhost:4000/api/docs                                                               |
+| Health check   | http://localhost:4000/api/v1/health                                                          |
+| S3 (SeaweedFS) | http://localhost:9000 (`hris_minio` / `hris_minio_password`); UI filer http://localhost:9001 |
+| Mailpit        | http://localhost:8025                                                                        |
 
 ## Autentikasi & sesi
 
@@ -107,7 +107,7 @@ Akun demo dari seed (password = `SEED_DEFAULT_PASSWORD` di `packages/database/.e
 
 ## Karyawan, dokumen & impor
 
-- **Dokumen** diunggah langsung dari browser ke MinIO/S3 dengan presigned PUT (PDF/JPG/PNG/WEBP, maks. 5 MB),
+- **Dokumen** diunggah langsung dari browser ke storage S3 dengan presigned PUT (PDF/JPG/PNG/WEBP, maks. 5 MB),
   lalu dikonfirmasi ke API yang memeriksa ukuran & tipe objek. Bucket wajib mengizinkan CORS `PUT` dari origin web.
 - **Impor Excel** (`/karyawan/impor`): unduh template, jalankan uji coba (validasi tanpa menyimpan), lalu impor.
   Diproses job BullMQ antrean `employee-import` (maks. 2.000 baris, 2 MB); baris bermasalah dapat diunduh sebagai laporan `.xlsx`.
@@ -195,7 +195,7 @@ Akun demo dari seed (password = `SEED_DEFAULT_PASSWORD` di `packages/database/.e
 
 - `/dashboard` menyesuaikan peran: beranda karyawan (status hari ini, rekap bulan, sisa cuti), dasbor manager (kehadiran tim), dan dasbor HR (tren 30 hari, per departemen, peta check-in Leaflet + OpenStreetMap).
 - `/laporan` (izin `report:read`): laporan harian, rekap kehadiran, keterlambatan & ketidakhadiran (dengan rincian per karyawan), dan log penolakan absen wajah (FRR & dugaan spoofing). HR melihat seluruh perusahaan, manager hanya timnya.
-- Ekspor Excel/PDF berjalan sebagai job BullMQ `report-export` (perlu Redis + MinIO); file disimpan di bucket `documents` dengan prefix `reports/`, diunduh lewat presigned URL (10 menit, hanya pembuat ekspor) dan dihapus otomatis setelah 24 jam.
+- Ekspor Excel/PDF berjalan sebagai job BullMQ `report-export` (perlu Redis + S3); file disimpan di bucket `documents` dengan prefix `reports/`, diunduh lewat presigned URL (10 menit, hanya pembuat ekspor) dan dihapus otomatis setelah 24 jam.
 - Rentang laporan maksimal 92 hari dan maksimal 20.000 baris per ekspor.
 
 ## Keamanan & privasi
@@ -224,7 +224,7 @@ Rincian di [docs/qa.md](docs/qa.md).
 
 ## Deployment & operasional
 
-Produksi satu server: Caddy (HTTPS otomatis) → web → api + worker, PostgreSQL + WAL-G, Redis, MinIO.
+Produksi satu server: Caddy (HTTPS otomatis) → web → api + worker, PostgreSQL + WAL-G, Redis, SeaweedFS (S3).
 
 - Image: `apps/api/Dockerfile` (target `runtime` & `migrate`), `apps/web/Dockerfile`.
 - Compose: `docker/docker-compose.prod.yml` + `docker/.env.prod.example`; monitoring lewat

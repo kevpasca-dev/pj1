@@ -32,12 +32,12 @@
 	}
 }
 
-# Object storage (MinIO) untuk URL presigned unggah/unduh dokumen & foto absen.
+# Object storage (SeaweedFS S3) untuk URL presigned unggah/unduh dokumen & foto absen.
 {$STORAGE_DOMAIN} {
 	import common
 	request_body {
 		max_size 30MB
 	}
 	# Host asli diteruskan apa adanya (bawaan Caddy): tanda tangan presigned mencakup Host.
-	reverse_proxy minio:9000
+	reverse_proxy seaweedfs:8333
 }

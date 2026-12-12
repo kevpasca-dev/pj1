@@ -45,7 +45,7 @@ const DOCUMENT_SELECT = {
 /**
  * Dokumen karyawan (T-03.05). Alur unggah tiga langkah:
  * 1. `requestUpload` → presigned PUT (tipe & ukuran ikut ditandatangani), tiket disimpan di Redis.
- * 2. Browser PUT file langsung ke MinIO.
+ * 2. Browser PUT file langsung ke storage S3.
  * 3. `confirmUpload` → HeadObject memastikan file ada dengan ukuran & tipe yang sama, lalu disimpan.
  */
 @Injectable()

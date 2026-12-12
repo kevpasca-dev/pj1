@@ -12,7 +12,7 @@ C="docker compose -f docker/docker-compose.prod.yml --env-file docker/.env.prod"
 ```
 Internet ─443─▶ Caddy ─▶ web (Next.js, BFF) ─▶ api (NestJS, PROCESS_ROLE=api)
                   │                              │
-                  └─▶ minio (STORAGE_DOMAIN)      ├─▶ postgres (pgvector + WAL-G) ─▶ backup
+                  └─▶ seaweedfs (STORAGE_DOMAIN)  ├─▶ postgres (pgvector + WAL-G) ─▶ backup
                                                  ├─▶ redis (antrean, sesi, rate limit)
                      worker (PROCESS_ROLE=worker, job BullMQ) ─┘
 ```

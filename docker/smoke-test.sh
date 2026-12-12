@@ -24,7 +24,7 @@ fail() {
   echo "[smoke] GAGAL: $*" >&2
   tail -n 40 "$OUT_FILE" | cut -c1-300 | annotate "keluaran terakhir" || true
   "${C[@]}" ps -a --format 'table {{.Service}}\t{{.Status}}' 2>&1 | annotate "GAGAL: $*" || true
-  for svc in migrate api worker web caddy postgres backup minio-init; do
+  for svc in migrate api worker web caddy postgres backup seaweedfs storage-init; do
     "${C[@]}" logs --no-color --tail 25 "$svc" 2>&1 | cut -c1-300 | annotate "log $svc" || true
   done
   "${C[@]}" logs --tail 120 || true
@@ -64,8 +64,8 @@ GRAFANA_ADMIN_PASSWORD=$(rnd)
 EOF
 METRICS_TOKEN=$(grep '^METRICS_TOKEN=' "$ENV_FILE" | cut -d= -f2)
 
-log "infrastruktur: postgres (+WAL-G), redis, minio"
-"${C[@]}" up -d --wait postgres redis minio >"$OUT_FILE" 2>&1 || fail "infrastruktur tidak sehat"
+log "infrastruktur: postgres (+WAL-G), redis, seaweedfs"
+"${C[@]}" up -d --wait postgres redis seaweedfs >"$OUT_FILE" 2>&1 || fail "infrastruktur tidak sehat"
 cat "$OUT_FILE"
 end
 
@@ -84,7 +84,7 @@ SQL
 end
 
 log "aplikasi: api, worker, web, caddy, backup (menunggu sehat, maks. 6 menit)"
-"${C[@]}" up -d --wait --wait-timeout 360 >"$OUT_FILE" 2>&1 || fail "layanan tidak sehat"
+"${C[@]}" up -d --wait --wait-timeout 360 api worker web caddy backup >"$OUT_FILE" 2>&1 || fail "layanan tidak sehat"
 cat "$OUT_FILE"
 "${C[@]}" ps
 end
@@ -110,8 +110,8 @@ headers=$(curl -skI --resolve localhost:443:127.0.0.1 https://localhost/login)
 grep -qi '^strict-transport-security:' <<<"$headers" || fail "header HSTS tidak ada"
 grep -qi '^content-security-policy:' <<<"$headers" || fail "header CSP tidak ada"
 grep -qi '^server:' <<<"$headers" && fail "header Server seharusnya dihapus"
-storage=$(code files.localhost /minio/health/live)
-echo "  https://files.localhost/minio/health/live → $storage"
+storage=$(code files.localhost /healthz)
+echo "  https://files.localhost/healthz → $storage"
 [ "$storage" = 200 ] || fail "storage tidak bisa diakses lewat Caddy"
 end
 

@@ -23,7 +23,7 @@ if ! "${C[@]}" pull web api worker migrate; then
   log "GAGAL menarik image $TAG"
   exit 1
 fi
-"${C[@]}" up -d --build postgres redis minio minio-init backup
+"${C[@]}" up -d --build postgres redis seaweedfs storage-init backup
 
 if [ "${SKIP_BACKUP:-0}" != "1" ] && "${C[@]}" ps --status running backup | grep -q backup; then
   log "base backup sebelum migrasi"

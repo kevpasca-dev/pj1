@@ -27,9 +27,9 @@ Komponen:
 > **Wajib:** simpan `WALG_LIBSODIUM_KEY` dan kredensial bucket di password manager/brankas
 > organisasi, **di luar server**. Backup tanpa kunci tidak bisa dipulihkan.
 >
-> **Off-site:** bawaan compose menulis ke bucket `hris-backups` di MinIO lokal agar bisa langsung
+> **Off-site:** bawaan compose menulis ke bucket `hris-backups` di SeaweedFS lokal agar bisa langsung
 > dicoba, tetapi untuk produksi arahkan `WALG_S3_ENDPOINT`/`WALG_S3_PREFIX` ke penyedia/lokasi lain
-> (S3, R2, Wasabi, MinIO kantor lain). Backup di disk yang sama tidak melindungi dari kerusakan server.
+> (S3, R2, Wasabi, S3 kantor lain). Backup di disk yang sama tidak melindungi dari kerusakan server.
 
 ## Pemantauan
 

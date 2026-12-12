@@ -19,7 +19,7 @@ export interface ObjectInfo {
 }
 
 /**
- * Akses object storage S3-compatible (MinIO saat development).
+ * Akses object storage S3-compatible (SeaweedFS di docker compose, atau S3 terkelola).
  * File diunggah/diunduh browser langsung lewat presigned URL sehingga tidak membebani API.
  */
 @Injectable()
@@ -35,7 +35,7 @@ export class StorageService implements OnApplicationShutdown {
         accessKeyId: config.get('S3_ACCESS_KEY', { infer: true }),
         secretAccessKey: config.get('S3_SECRET_KEY', { infer: true }),
       },
-      // MinIO memakai path-style (http://host:9000/bucket/key).
+      // SeaweedFS/MinIO memakai path-style (http://host:9000/bucket/key).
       forcePathStyle: true,
       // Jangan menambahkan checksum otomatis ke presigned URL (tidak didukung semua server S3).
       requestChecksumCalculation: 'WHEN_REQUIRED',

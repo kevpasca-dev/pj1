@@ -32,7 +32,7 @@ Ringkasan kontrol keamanan yang diterapkan dan prosedur operasionalnya. Uji keam
 
 CSP web tidak memakai nonce karena halaman memakai Cache Components (shell diprerender), sehingga
 skrip inline Next.js butuh `'unsafe-inline'`. Sumber skrip, koneksi, gambar, dan frame tetap dibatasi.
-Isi `STORAGE_PUBLIC_ORIGIN` dengan origin MinIO/S3 agar foto presigned tampil.
+Isi `STORAGE_PUBLIC_ORIGIN` dengan origin storage S3 agar foto presigned tampil.
 
 ## 3. Validasi input & unggahan (T-10.03)
 

@@ -108,7 +108,7 @@ export async function proxy(request: NextRequest) {
         : 'Content-Security-Policy',
       buildCsp({
         dev: env.NODE_ENV === 'development',
-        // Dev: MinIO lokal bawaan docker-compose bila tidak diset.
+        // Dev: S3 lokal (SeaweedFS) bawaan docker-compose bila tidak diset.
         storageOrigin:
           env.STORAGE_PUBLIC_ORIGIN ??
           (env.NODE_ENV === 'development' ? 'http://localhost:9000' : undefined),

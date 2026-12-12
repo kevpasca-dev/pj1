@@ -1,5 +1,5 @@
 # Produksi/staging satu server (T-12.02): Caddy (HTTPS otomatis) → web → api (+ worker),
-# PostgreSQL + WAL-G, Redis, MinIO. Monitoring (Prometheus + Grafana) lewat profil `monitoring`.
+# PostgreSQL + WAL-G, Redis, SeaweedFS (S3). Monitoring (Prometheus + Grafana) lewat profil `monitoring`.
 #
 #   cp docker/.env.prod.example docker/.env.prod     # isi semua nilai rahasia
 #   docker compose -f docker/docker-compose.prod.yml --env-file docker/.env.prod up -d
@@ -48,7 +48,7 @@ x-api-env: &api-env
 
 x-walg-env: &walg-env
   WALG_S3_PREFIX: ${WALG_S3_PREFIX:-s3://hris-backups/postgres}
-  AWS_ENDPOINT: ${WALG_S3_ENDPOINT:-http://minio:9000}
+  AWS_ENDPOINT: ${WALG_S3_ENDPOINT:-http://seaweedfs:8333}
   AWS_S3_FORCE_PATH_STYLE: 'true'
   AWS_REGION: ${S3_REGION:-us-east-1}
   AWS_ACCESS_KEY_ID: ${WALG_S3_ACCESS_KEY:-${S3_ACCESS_KEY}}
@@ -194,7 +194,7 @@ services:
       timeout: 5s
       retries: 20
     depends_on:
-      minio-init:
+      storage-init:
         condition: service_completed_successfully
     networks: [internal]
 
@@ -246,43 +246,56 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD}
     networks: [internal]
 
-  minio:
-    # Ganti ke tag RELEASE.* yang sudah diuji; atau pakai S3 terkelola dan hapus layanan ini.
-    image: ${MINIO_IMAGE:-minio/minio:latest}
+  # Object storage S3-compatible (SeaweedFS: master + volume + filer + gateway S3 dalam satu
+  # proses). Kredensial S3_ACCESS_KEY/S3_SECRET_KEY menjadi identitas admin. Bisa diganti S3
+  # terkelola: hapus layanan ini & storage-init, lalu arahkan S3_ENDPOINT/STORAGE_DOMAIN ke sana.
+  seaweedfs:
+    image: ${SEAWEEDFS_IMAGE:-chrislusf/seaweedfs:4.57}
     restart: unless-stopped
-    command: ['server', '/data', '--console-address', ':9001']
+    command:
+      - server
+      - -ip=seaweedfs
+      - -ip.bind=0.0.0.0
+      - -s3
+      - -s3.port=8333
+      # Bucket hanya dibuat oleh storage-init, bukan otomatis saat unggah ke nama yang salah.
+      - -s3.autoCreateBucket=false
+      # Unggah/unduh presigned langsung dari browser hanya dari origin aplikasi.
+      - -s3.allowedOrigins=https://${APP_DOMAIN}
     environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY}
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
     volumes:
-      - minio_data:/data
+      - seaweedfs_data:/data
     healthcheck:
-      test: ['CMD', 'mc', 'ready', 'local']
+      test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1:8333/healthz']
       interval: 10s
       timeout: 5s
-      retries: 10
+      start_period: 30s
+      retries: 12
     networks: [internal]
 
-  minio-init:
-    image: ${MINIO_MC_IMAGE:-minio/mc:latest}
+  # Buat bucket yang belum ada (idempoten). Bucket privat: tanpa kebijakan publik.
+  storage-init:
+    image: ${SEAWEEDFS_IMAGE:-chrislusf/seaweedfs:4.57}
     restart: 'no'
     depends_on:
-      minio:
+      seaweedfs:
         condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set local http://minio:9000 \"$$S3_ACCESS_KEY\" \"$$S3_SECRET_KEY\" &&
-      mc mb --ignore-existing local/hris-documents &&
-      mc mb --ignore-existing local/hris-attendance-photos &&
-      mc mb --ignore-existing local/hris-backups &&
-      mc anonymous set none local/hris-documents &&
-      mc anonymous set none local/hris-attendance-photos &&
-      mc anonymous set none local/hris-backups &&
-      echo 'Bucket siap'
-      "
-    environment:
-      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
-      S3_SECRET_KEY: ${S3_SECRET_KEY}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        sh_() { echo "$$1" | weed shell -master=seaweedfs:9333 -filer=seaweedfs:8888 2>&1; }
+        for b in hris-documents hris-attendance-photos hris-backups; do
+          if sh_ s3.bucket.list | grep -qw "$$b"; then echo "bucket $$b sudah ada"
+          else sh_ "s3.bucket.create -name $$b"; fi
+        done
+        list=$$(sh_ s3.bucket.list)
+        for b in hris-documents hris-attendance-photos hris-backups; do
+          echo "$$list" | grep -qw "$$b" || { echo "bucket $$b gagal dibuat" >&2; exit 1; }
+        done
+        echo 'Bucket siap'
     networks: [internal]
 
   # ---------------------------------------------------------------- monitoring (T-12.06)
@@ -335,6 +348,6 @@ volumes:
   postgres_data:
   postgres_socket:
   redis_data:
-  minio_data:
+  seaweedfs_data:
   prometheus_data:
   grafana_data:

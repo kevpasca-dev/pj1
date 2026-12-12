@@ -37,41 +37,50 @@ services:
       timeout: 3s
       retries: 10
 
-  minio:
-    image: minio/minio:latest
-    container_name: hris-minio
+  # S3-compatible (SeaweedFS). Port 9000 di host → S3 (8333), agar S3_ENDPOINT dev tetap sama.
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.57
+    container_name: hris-seaweedfs
     restart: unless-stopped
-    command: server /data --console-address ":9001"
+    command:
+      [
+        'server',
+        '-ip=seaweedfs',
+        '-ip.bind=0.0.0.0',
+        '-s3',
+        '-s3.port=8333',
+        '-s3.autoCreateBucket=false',
+      ]
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-hris_minio}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-hris_minio_password}
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-hris_minio}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-hris_minio_password}
     ports:
-      - '9000:9000'
-      - '9001:9001'
+      - '9000:8333' # S3
+      - '127.0.0.1:9001:8888' # UI filer (penjelajah berkas, hanya lokal)
     volumes:
-      - minio_data:/data
+      - seaweedfs_data:/data
     healthcheck:
-      test: ['CMD', 'mc', 'ready', 'local']
+      test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1:8333/healthz']
       interval: 10s
       timeout: 5s
-      retries: 10
+      start_period: 30s
+      retries: 12
 
-  minio-init:
-    image: minio/mc:latest
-    container_name: hris-minio-init
+  storage-init:
+    image: chrislusf/seaweedfs:4.57
+    container_name: hris-storage-init
     depends_on:
-      minio:
+      seaweedfs:
         condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set local http://minio:9000 $${MINIO_ROOT_USER:-hris_minio} $${MINIO_ROOT_PASSWORD:-hris_minio_password} &&
-      mc mb --ignore-existing local/hris-documents &&
-      mc mb --ignore-existing local/hris-attendance-photos &&
-      echo 'MinIO buckets siap'
-      "
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-hris_minio}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-hris_minio_password}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        sh_() { echo "$$1" | weed shell -master=seaweedfs:9333 -filer=seaweedfs:8888 2>&1; }
+        for b in hris-documents hris-attendance-photos; do
+          sh_ s3.bucket.list | grep -qw "$$b" || sh_ "s3.bucket.create -name $$b"
+        done
+        echo 'Bucket siap'
 
   mailpit:
     image: axllent/mailpit:latest
@@ -84,4 +93,4 @@ services:
 volumes:
   postgres_data:
   redis_data:
-  minio_data:
+  seaweedfs_data:

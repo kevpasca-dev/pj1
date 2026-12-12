@@ -23,6 +23,12 @@ const nodemailer = require('nodemailer');
 const env = process.env;
 const PG = `postgresql://${env.POSTGRES_USER ?? 'hris'}:${env.POSTGRES_PASSWORD ?? 'hris_dev_password'}@localhost:5432`;
 let failed = 0;
+/** Ringkas respons galat XML S3 menjadi "Code: Message". */
+const s3Error = (xml) =>
+  [/<Code>([^<]*)/, /<Message>([^<]*)/]
+    .map((re) => xml.match(re)?.[1])
+    .filter(Boolean)
+    .join(': ') || xml.slice(0, 200);
 async function check(name, fn) {
   try {
     const detail = await fn();
@@ -89,6 +95,9 @@ const s3 = new S3Client({
   endpoint: 'http://localhost:9000',
   region: 'us-east-1',
   forcePathStyle: true,
+  // Sama dengan StorageService API: tanpa checksum otomatis di presigned URL.
+  requestChecksumCalculation: 'WHEN_REQUIRED',
+  responseChecksumValidation: 'WHEN_REQUIRED',
   credentials: {
     accessKeyId: env.S3_ACCESS_KEY ?? 'hris_minio',
     secretAccessKey: env.S3_SECRET_KEY ?? 'hris_minio_password',
@@ -110,7 +119,7 @@ await check('S3: presigned PUT/GET dari browser (CORS origin web dev)', async ()
   const origin = 'http://localhost:3000';
   const putUrl = await getSignedUrl(
     s3,
-    new PutObjectCommand({ Bucket, Key: key, ContentType: 'text/plain' }),
+    new PutObjectCommand({ Bucket, Key: key, ContentType: 'text/plain', ContentLength: 9 }),
     { expiresIn: 60 },
   );
   const preflight = await fetch(putUrl, {
@@ -130,7 +139,7 @@ await check('S3: presigned PUT/GET dari browser (CORS origin web dev)', async ()
     headers: { Origin: origin, 'content-type': 'text/plain' },
     body: 'halo hris',
   });
-  if (!put.ok) throw new Error(`PUT ${put.status}: ${await put.text()}`);
+  if (!put.ok) throw new Error(`PUT ${put.status}: ${s3Error(await put.text())}`);
   const getUrl = await getSignedUrl(s3, new GetObjectCommand({ Bucket, Key: key }), {
     expiresIn: 60,
   });

@@ -24,7 +24,7 @@ fail() {
   echo "[smoke] GAGAL: $*" >&2
   tail -n 40 "$OUT_FILE" | cut -c1-300 | annotate "keluaran terakhir" || true
   "${C[@]}" ps -a --format 'table {{.Service}}\t{{.Status}}' 2>&1 | annotate "GAGAL: $*" || true
-  for svc in migrate api worker web caddy postgres backup seaweedfs storage-init; do
+  for svc in migrate api worker web caddy postgres backup seaweedfs storage-init prometheus grafana; do
     "${C[@]}" logs --no-color --tail 25 "$svc" 2>&1 | cut -c1-300 | annotate "log $svc" || true
   done
   "${C[@]}" logs --tail 120 || true
@@ -63,6 +63,9 @@ METRICS_TOKEN=$(rnd 24)
 GRAFANA_ADMIN_PASSWORD=$(rnd)
 EOF
 METRICS_TOKEN=$(grep '^METRICS_TOKEN=' "$ENV_FILE" | cut -d= -f2)
+GRAFANA_PW=$(grep '^GRAFANA_ADMIN_PASSWORD=' "$ENV_FILE" | cut -d= -f2)
+# Sumber secret `metrics_token` (environment: METRICS_TOKEN) dibaca dari environment compose.
+export METRICS_TOKEN
 
 log "infrastruktur: postgres (+WAL-G), redis, seaweedfs"
 "${C[@]}" up -d --wait postgres redis seaweedfs >"$OUT_FILE" 2>&1 || fail "infrastruktur tidak sehat"
@@ -145,6 +148,33 @@ archived=$("${C[@]}" exec -T postgres psql -U hris -d hris -tAc 'select archived
 failed=$("${C[@]}" exec -T postgres psql -U hris -d hris -tAc 'select failed_count from pg_stat_archiver')
 echo "  WAL terarsip: $archived, gagal: $failed"
 [ "$archived" -ge 1 ] && [ "$failed" = 0 ] || fail "arsip WAL"
+end
+
+log "monitoring: Prometheus (scrape API ber-token, aturan alert) + Grafana (datasource, dasbor)"
+M=("${C[@]}" --profile monitoring)
+"${M[@]}" up -d --wait --wait-timeout 180 prometheus grafana >"$OUT_FILE" 2>&1 || fail "monitoring tidak jalan"
+cat "$OUT_FILE"
+promq() { "${M[@]}" exec -T prometheus wget -qO- "http://127.0.0.1:9090$1"; }
+jsq() { node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);const r=($1);console.log(r);process.exit(r===false?1:0)})"; }
+target=""
+for _ in $(seq 1 24); do
+  target=$(promq /api/v1/targets 2>/dev/null | jsq "(j.data.activeTargets.find(t=>t.labels.job==='hris-api')||{}).health+' '+((j.data.activeTargets.find(t=>t.labels.job==='hris-api')||{}).lastError||'')" || true)
+  case "$target" in up*) break ;; esac
+  sleep 5
+done
+echo "  target hris-api: $target"
+case "$target" in up*) ;; *) fail "Prometheus tidak bisa mengikis API ($target)" ;; esac
+promq /api/v1/rules | jsq "(()=>{const r=j.data.groups.flatMap(g=>g.rules);const bad=r.filter(x=>x.health&&x.health!=='ok');console.log('  aturan alert:',r.length,'bermasalah:',bad.length);return r.length>=6&&bad.length===0})()" \
+  || fail "aturan alert Prometheus"
+promq '/api/v1/query?query=hris_http_request_duration_seconds_count' | jsq "(()=>{console.log('  seri hris_http_request_duration_seconds_count:',j.data.result.length);return j.data.result.length>0})()" \
+  || fail "metrik HRIS tidak masuk Prometheus"
+gf() { curl -fsS -u "admin:$GRAFANA_PW" "http://127.0.0.1:3001$1"; }
+for _ in $(seq 1 24); do gf /api/health >/dev/null 2>&1 && break; sleep 5; done
+gf /api/health | jsq "j.database==='ok'" || fail "Grafana tidak sehat"
+gf /api/datasources/uid/prometheus/health | jsq "(()=>{console.log('  datasource:',j.status,j.message);return j.status==='OK'})()" \
+  || fail "datasource Prometheus di Grafana"
+gf /api/dashboards/uid/hris-overview | jsq "(()=>{console.log('  dasbor:',j.dashboard.title,'panel:',j.dashboard.panels.length);return j.dashboard.panels.length>0})()" \
+  || fail "dasbor Grafana tidak terprovisi"
 end
 
 log "ukuran image"

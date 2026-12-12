@@ -14,12 +14,21 @@ C=(docker compose -p hris-smoke -f docker/docker-compose.prod.yml --env-file "$E
 rnd() { openssl rand -hex "${1:-24}"; }
 log() { echo "::group::$*" 2>/dev/null || true; echo "[smoke] $*"; }
 end() { echo "::endgroup::" 2>/dev/null || true; }
+annotate() { # judul, isi multibaris → anotasi ::error (terlihat di ringkasan run GitHub)
+  local body
+  body=$(sed -e 's/%/%25/g' -e 's/\r//g' | awk 'BEGIN{ORS="%0A"} {print}')
+  echo "::error title=$1::$body"
+}
 fail() {
   echo "[smoke] GAGAL: $*" >&2
-  "${C[@]}" ps -a || true
+  "${C[@]}" ps -a --format 'table {{.Service}}\t{{.Status}}' 2>&1 | annotate "GAGAL: $*" || true
+  for svc in migrate api worker web caddy postgres backup minio-init; do
+    "${C[@]}" logs --no-color --tail 25 "$svc" 2>&1 | cut -c1-300 | annotate "log $svc" || true
+  done
   "${C[@]}" logs --tail 120 || true
   exit 1
 }
+trap 'echo "perintah gagal: $BASH_COMMAND" | annotate "smoke-test.sh baris $LINENO"' ERR
 cleanup() {
   "${C[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
   rm -f "$ENV_FILE"

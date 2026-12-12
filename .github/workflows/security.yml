@@ -41,7 +41,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
-          cache: pnpm
+          # Tanpa cache pnpm: job ini tidak memasang paket, jadi tidak ada store untuk disimpan.
       - name: Kerentanan high/critical pada dependensi produksi
         run: pnpm audit --prod --audit-level=high
       - name: Laporan lengkap (termasuk dev, tidak menggagalkan)

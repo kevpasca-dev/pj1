@@ -6,9 +6,9 @@ title = "HRIS gitleaks"
 useDefault = true
 
 [allowlist]
-description = "Nilai contoh di .env.example, kunci tiruan test, dan file hasil build"
+description = "Nilai contoh di .env.example / .env.prod.example, kunci tiruan test, dan file hasil build"
 paths = [
-  '''(^|/)\.env\.example$''',
+  '''(^|/)\.env(\.[a-z]+)?\.example$''',
   '''(^|/)pnpm-lock\.yaml$''',
   '''(^|/)(dist|\.next|node_modules|generated)/''',
   '''^apps/api/test/''',

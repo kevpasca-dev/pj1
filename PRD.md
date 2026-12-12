@@ -21,7 +21,7 @@
 
 | Fase | Nama | Jumlah Task | Selesai | Progres |
 |---|---|---:|---:|---:|
-| 0 | Fondasi Monorepo | 12 | 10 | 83% |
+| 0 | Fondasi Monorepo | 12 | 11 | 92% |
 | 1 | Database & Prisma | 10 | 10 | 100% |
 | 2 | Autentikasi & Otorisasi | 12 | 12 | 100% |
 | 3 | Organisasi & Data Karyawan | 12 | 12 | 100% |
@@ -34,7 +34,7 @@
 | 10 | Keamanan, Privasi & Audit | 10 | 8 | 80% |
 | 11 | Testing & QA | 9 | 4 | 44% |
 | 12 | Deployment & Operasional | 10 | 4 | 40% |
-| **Total** | | **142** | **126** | **89%** |
+| **Total** | | **142** | **127** | **89%** |
 
 ---
 
@@ -390,7 +390,7 @@ Sebuah task dianggap **selesai** jika:
 - [ ] **T-00.08** `docker/docker-compose.dev.yml`: PostgreSQL 16 + pgvector, Redis, MinIO, Mailpit. _(file siap; belum dijalankan karena Docker Desktop belum terinstal)_
 - [x] **T-00.09** File `.env.example` untuk api & web; dokumentasi cara menjalankan lokal.
 - [x] **T-00.10** Husky + lint-staged + commitlint (Conventional Commits).
-- [ ] **T-00.11** GitHub Actions CI: install, lint, typecheck, test, build (dengan cache Turborepo). _(workflow siap; langkah yang sama lulus di lokal, belum dijalankan di GitHub karena repo belum punya remote)_
+- [x] **T-00.11** GitHub Actions CI: install, lint, typecheck, test, build (dengan cache Turborepo). _(lulus di GitHub `kevpasca-dev/pj1`: CI termasuk E2E browser & Testcontainers, serta workflow Keamanan)_
 - [x] **T-00.12** Setup Swagger di API, validasi global (`StandardSchemaValidationPipe` + zod), exception filter, format respons standar, logger pino.
 
 ### Fase 1 — Database & Prisma
@@ -566,7 +566,7 @@ Sebuah task dianggap **selesai** jika:
 - [ ] **T-12.01** Dockerfile multi-stage untuk api & web (image ringan, non-root). `apps/api/Dockerfile` (target `runtime` + `migrate`), `apps/web/Dockerfile` (standalone), `.dockerignore`; Ditulis, belum dijalankan (butuh Docker/server): uji di staging.
 - [ ] **T-12.02** `docker-compose.prod.yml` / manifest Kubernetes (api, worker, web, postgres, redis, minio). `docker/docker-compose.prod.yml` + `.env.prod.example` (worker = `dist/worker.js`, profil `monitoring`); Ditulis, belum dijalankan (butuh Docker/server): uji di staging.
 - [ ] **T-12.03** Reverse proxy (Nginx/Caddy) dengan TLS otomatis (wajib HTTPS untuk kamera). `docker/Caddyfile` (API & metrik tidak publik); Ditulis, belum dijalankan (butuh Docker/server): uji di staging.
-- [ ] **T-12.04** Pipeline CD: build image, push registry, migrasi DB, deploy staging → production. `.github/workflows/cd.yml` (GHCR, environment staging → production) + `docker/deploy.sh` (backup, migrasi, cek sehat, rollback); Ditulis, belum dijalankan (butuh Docker/server): uji di staging. Butuh remote GitHub (T-00.11).
+- [ ] **T-12.04** Pipeline CD: build image, push registry, migrasi DB, deploy staging → production. `.github/workflows/cd.yml` (GHCR, environment staging → production) + `docker/deploy.sh` (backup, migrasi, cek sehat, rollback); Ditulis, belum dijalankan (butuh Docker/server): uji di staging. Remote GitHub sudah ada; butuh server staging & secret environment.
 - [x] **T-12.05** Health check & readiness probe (`/health`: DB, Redis, model wajah termuat). `/api/v1/health` (liveness) & `/health/ready` (503 bila DB/Redis mati atau model masih dimuat); worker punya server sehat sendiri (port 4001).
 - [x] **T-12.06** Monitoring: Prometheus + Grafana (latensi, error rate, jumlah absen, skor wajah), Sentry. `apps/api/src/metrics/` (prom-client, `/api/v1/metrics` ber-token), `docker/monitoring/` (scrape, alert, dasbor), Sentry API (`instrument.ts`) & web (`instrumentation.ts`) aktif bila `SENTRY_DSN` diisi.
 - [ ] **T-12.07** Backup PostgreSQL harian + PITR + uji restore terjadwal. WAL-G v3.0.10 (`docker/postgres/`), base backup harian + retensi + uji restore mingguan, prosedur di `docs/backup.md`; Ditulis, belum dijalankan (butuh Docker/server): uji di staging.

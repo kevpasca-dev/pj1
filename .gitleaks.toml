@@ -19,4 +19,6 @@ regexes = [
   '''hris_dev_password''',
   '''hris_minio_password''',
   '''test-vapid-(public|private)-key''',
+  # Rujukan variabel lingkungan (mis. env.S3_SECRET_KEY), bukan nilai secret.
+  '''^env\.[A-Z][A-Z0-9_]*$''',
 ]

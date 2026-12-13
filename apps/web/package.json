@@ -47,7 +47,7 @@
     "rimraf": "^6.1.4",
     "tailwindcss": "4.3.5",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.12"
+    "vitest": "^5.1.2"
   },
   "description": "Frontend HRIS (Next.js)"
 }

@@ -33,7 +33,7 @@
     "@hris/tsconfig": "workspace:*",
     "@node-rs/argon2": "2.2.2",
     "@playwright/test": "1.66.0",
-    "@tailwindcss/turbopack": "4.3.3",
+    "@tailwindcss/turbopack": "4.3.5",
     "@testing-library/react": "^16.3.3",
     "@types/leaflet": "^1.9.23",
     "@types/node": "^24.19.5",
@@ -45,7 +45,7 @@
     "eslint-config-prettier": "^10.2.0",
     "jsdom": "^31.1.0",
     "rimraf": "^6.1.4",
-    "tailwindcss": "4.3.3",
+    "tailwindcss": "4.3.5",
     "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   },

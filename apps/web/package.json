@@ -46,7 +46,7 @@
     "jsdom": "^31.1.0",
     "rimraf": "^6.1.4",
     "tailwindcss": "4.3.5",
-    "typescript": "^6.0.3",
+    "typescript": "^7.0.2",
     "vitest": "^4.1.12"
   },
   "description": "Frontend HRIS (Next.js)"

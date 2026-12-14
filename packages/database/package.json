@@ -40,7 +40,7 @@
     "@hris/eslint-config": "workspace:*",
     "@hris/tsconfig": "workspace:*",
     "@node-rs/argon2": "^2.2.2",
-    "@types/node": "^24.19.5",
+    "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "dotenv": "^18.0.10",
     "eslint": "^10.16.0",

@@ -23,7 +23,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     container_name: hris-redis
     restart: unless-stopped
     command: ['redis-server', '--appendonly', 'yes']
